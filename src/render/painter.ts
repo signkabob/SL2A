@@ -125,15 +125,37 @@ export class Painter {
   }
 
   /** Flatten bg + paint (+ optional live effects layer) into a PNG Blob. */
-  exportPNG(fx?: HTMLCanvasElement): Promise<Blob | null> {
-    const out = document.createElement('canvas');
-    out.width = this.width;
-    out.height = this.height;
-    const ctx = out.getContext('2d')!;
-    ctx.drawImage(this.bg, 0, 0);
-    ctx.drawImage(this.paint, 0, 0);
-    if (fx) ctx.drawImage(fx, 0, 0);
+  exportPNG(fx?: HTMLCanvasElement, ai?: { canvas: HTMLCanvasElement; alpha: number }): Promise<Blob | null> {
+    const out = this.composite(this.width, this.height, fx, ai);
     return new Promise((res) => out.toBlob(res, 'image/png'));
+  }
+
+  /**
+   * Small JPEG of the painting (paper + paint + element effects, NEVER the webcam),
+   * sent to the art AI. Keeps the canvas aspect ratio, longest side `maxSide`, sides
+   * rounded to multiples of 8 as diffusion models expect.
+   */
+  snapshot(maxSide: number, fx?: HTMLCanvasElement): string {
+    const s = maxSide / Math.max(this.width, this.height, 1);
+    const w = Math.max(64, Math.round((this.width * s) / 8) * 8);
+    const h = Math.max(64, Math.round((this.height * s) / 8) * 8);
+    return this.composite(w, h, fx).toDataURL('image/jpeg', 0.85);
+  }
+
+  private composite(w: number, h: number, fx?: HTMLCanvasElement, ai?: { canvas: HTMLCanvasElement; alpha: number }) {
+    const out = document.createElement('canvas');
+    out.width = w;
+    out.height = h;
+    const ctx = out.getContext('2d')!;
+    ctx.drawImage(this.bg, 0, 0, w, h);
+    if (ai && ai.alpha > 0) {
+      ctx.globalAlpha = ai.alpha;
+      ctx.drawImage(ai.canvas, 0, 0, w, h);
+      ctx.globalAlpha = 1;
+    }
+    ctx.drawImage(this.paint, 0, 0, w, h);
+    if (fx) ctx.drawImage(fx, 0, 0, w, h);
+    return out;
   }
 
   /** One animation frame. `f` is null while tracking is not running. */

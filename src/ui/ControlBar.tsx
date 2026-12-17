@@ -20,6 +20,9 @@ export interface ControlBarProps {
   signsOpen: boolean;
   onSigns: (v: boolean) => void;
   semanticStatus: SemanticStatus;
+  caption: boolean;
+  onCaption: (v: boolean) => void;
+  artLabel: { text: string; cls: string } | null;
 }
 
 /** Slider position <-> decay seconds. The last step means "never fade". */
@@ -32,13 +35,13 @@ function modeLabel(s: SemanticStatus): { text: string; cls: string } {
     case 'off':
       return { text: 'Local-only', cls: 'chip' };
     case 'connecting':
-      return { text: 'Semantic: connecting', cls: 'chip chip-wait' };
+      return { text: 'Signs: connecting', cls: 'chip chip-wait' };
+    case 'waiting':
+      return { text: `Signs: queued${s.position ? ` #${s.position}` : ''}`, cls: 'chip chip-wait' };
     case 'streaming':
-      return { text: 'Semantic: live', cls: 'chip chip-live' };
-    case 'rest':
-      return { text: 'Semantic: clips', cls: 'chip chip-live' };
+      return { text: s.signing ? 'Signs: reading…' : 'Signs: live', cls: 'chip chip-live' };
     case 'error':
-      return { text: 'Local-only (semantic error)', cls: 'chip chip-err' };
+      return { text: 'Signs: error (see AI & keys)', cls: 'chip chip-err' };
   }
 }
 
@@ -87,10 +90,15 @@ export function ControlBar(p: ControlBarProps) {
         Signs
       </button>
 
+      <button className={p.caption ? 'on' : ''} aria-pressed={p.caption} onClick={() => p.onCaption(!p.caption)} title="Show what was recognised as a caption">
+        CC
+      </button>
+
       <span className="spacer" />
-      <span className={mode.cls}>{mode.text}</span>
+      <span className={mode.cls} title={p.semanticStatus.kind === 'error' ? p.semanticStatus.message : undefined}>{mode.text}</span>
+      {p.artLabel && <span className={p.artLabel.cls}>{p.artLabel.text}</span>}
       <button className={p.settingsOpen ? 'on' : ''} aria-expanded={p.settingsOpen} onClick={() => p.onSettings(!p.settingsOpen)}>
-        API key
+        AI &amp; keys
       </button>
     </div>
   );

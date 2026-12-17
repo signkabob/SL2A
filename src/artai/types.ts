@@ -1,0 +1,48 @@
+/** Shared types for the art-AI layer. */
+
+export type EngineId = 'off' | 'fal' | 'gemini' | 'mock';
+
+export type ArtStatus =
+  | { kind: 'off' }
+  | { kind: 'ready'; note?: string }
+  | { kind: 'working' }
+  | { kind: 'limited'; note: string }
+  | { kind: 'error'; message: string };
+
+export interface ArtCallbacks {
+  /** A generated image (https URL or data URI). `realtime` images crossfade fast. */
+  onImage: (url: string, realtime: boolean) => void;
+  onStatus: (s: ArtStatus) => void;
+}
+
+export interface ArtEngine {
+  /** Can take a continuous stream of frames (fal realtime). */
+  readonly realtime: boolean;
+  /** Continuous mode: latest prompt + painting snapshot. Ignored by non-realtime engines. */
+  streamFrame(prompt: string, image: string): void;
+  /** One image for a newly locked phrase (or "Generate now"). */
+  phrase(prompt: string, image: string): void;
+  close(): void;
+}
+
+/** Sliding-window request cap, the cost guard shared by every engine. */
+export class RateLimiter {
+  private times: number[] = [];
+  constructor(public maxPerMinute: number) {}
+  /** Records and returns true if one more request is allowed now. */
+  take(now = performance.now()): boolean {
+    this.times = this.times.filter((t) => now - t < 60_000);
+    if (this.times.length >= this.maxPerMinute) return false;
+    this.times.push(now);
+    return true;
+  }
+}
+
+export function errorText(err: unknown): string {
+  if (err && typeof err === 'object') {
+    const e = err as { status?: number; message?: string; body?: { detail?: unknown } };
+    const detail = e.body?.detail ? ` ${typeof e.body.detail === 'string' ? e.body.detail : JSON.stringify(e.body.detail)}` : '';
+    return `${e.status ? `HTTP ${e.status}: ` : ''}${e.message ?? String(err)}${detail}`.slice(0, 300);
+  }
+  return String(err);
+}

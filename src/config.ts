@@ -70,15 +70,53 @@ export const PAINT = {
   maxDevicePixelRatio: 2,
 };
 
+/**
+ * Sign-Speak /v1 real-time API (https://docs.sign-speak.com/guides/realtime).
+ * Browser flow: publishable key -> one-session client secret -> WebRTC call.
+ */
 export const SIGN_SPEAK = {
-  wsUrl: 'wss://api.sign-speak.com/stream-recognize-sign',
-  restBase: 'https://api.sign-speak.com',
-  models: ['iris.5.glimpse', 'iris.5.glance'] as const,
-  defaultModel: 'iris.5.glimpse',
-  /** MediaRecorder slice length for streaming, ms. */
-  sliceLengthMs: 500,
-  /** Clip length for the REST fallback, ms. */
-  restClipMs: 3000,
+  apiBase: 'https://api.sign-speak.com/v1',
+  /** Final-text models. Continuous mode and hands-free need glance or higher. */
+  models: ['iris.5.glance', 'iris.5.view', 'iris.5.gaze'] as const,
+  defaultModel: 'iris.5.glance',
+  /** Fast model for interim (not-yet-locked) words. */
+  interimModel: 'iris.5.glimpse',
+  interimRateHz: 3,
+  fps: 30 as 15 | 30,
+  /** eager | balanced | patient: how soon continuous mode locks words. */
+  eagerness: 'eager',
+  /** Camera size sent to Sign-Speak (the docs recommend ~640x480 for speed). */
+  sendWidth: 640,
+  sendHeight: 480,
+  /** Without hands-free mode, restart the utterance this often to keep it bounded. */
+  manualUtteranceMs: 45_000,
+};
+
+/** Art AI (fal.ai / Gemini) settings. Model ids are editable in the settings panel. */
+export const ART = {
+  fal: {
+    /** Realtime image-to-image endpoint (WebSocket). */
+    realtimeEndpoint: 'fal-ai/fast-lcm-diffusion/image-to-image',
+    /** Used over REST when the realtime connection is unavailable. */
+    restEndpoint: 'fal-ai/fast-lcm-diffusion/image-to-image',
+    /** Minimum ms between realtime frames. */
+    intervalMs: 350,
+    /** How much the AI may depart from the painting (0 = copy, 1 = ignore). */
+    strength: 0.7,
+    steps: 4,
+  },
+  gemini: {
+    /** Tried in order; the first one the key can use is kept. */
+    imageModels: ['gemini-3.1-flash-image', 'gemini-2.5-flash-image'],
+    textModels: ['gemini-3.5-flash-lite', 'gemini-2.5-flash-lite'],
+    minIntervalMs: 6000,
+  },
+  /** Snapshot of the painting sent as the init image (longest side, px). */
+  snapshotSize: 512,
+  /** Hard cap on image requests per minute, as a cost guard (UI-adjustable). */
+  defaultMaxPerMinute: 30,
+  /** Crossfade time between AI images, ms. */
+  crossfadeMs: { realtime: 250, single: 1500 },
 };
 
 /** Element-sign recognition & element effects (see src/elements/). */

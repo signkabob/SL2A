@@ -1,8 +1,7 @@
 /**
- * SEMANTIC MODULATOR: turns recognised ASL into *mood*, never into words.
- *
- * The recognised English is read once, reduced to a handful of numbers, and
- * immediately discarded. Nothing textual is stored, logged, or rendered.
+ * SEMANTIC MODULATOR: turns recognised ASL into *mood* for the local painter.
+ * (The words themselves drive the art AI via PhraseBuffer + promptBuilder, and
+ * appear on screen only if the optional caption is turned on.)
  *
  *   token hue      each recognised word hashes to a stable hue (FNV-1a), so the
  *                  same sign always nudges the palette the same way

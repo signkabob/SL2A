@@ -1,66 +1,85 @@
 /**
- * "Bring Your Own Key" storage. The key NEVER leaves the visitor's browser
- * except in requests to api.sign-speak.com itself.
+ * "Bring Your Own Key" storage, one slot per provider. Keys NEVER leave the
+ * visitor's browser except in requests to that provider's own API.
  *
- * Priority:
- *   1. A key the visitor pasted into the settings panel
+ * Priority per provider:
+ *   1. A key pasted into the settings panel
  *      - sessionStorage by default (cleared when the tab closes)
- *      - localStorage only if they tick "remember on this device"
- *   2. VITE_SIGN_SPEAK_API_KEY from .env.local, for LOCAL DEVELOPMENT ONLY.
- *      Vite inlines VITE_* vars into the public bundle, so never set it in CI.
- *   3. Nothing -> Local-Only MediaPipe Mode.
+ *      - localStorage only if "remember on this device" is ticked
+ *   2. A VITE_* env var from .env.local, for LOCAL DEVELOPMENT ONLY
+ *      (Vite inlines VITE_* into the public bundle; never set these in CI).
+ *   3. Nothing -> that feature stays off.
  */
 
-const STORAGE_KEY = 'sl2a.signSpeakPublicKey';
-
+export type Provider = 'signspeak' | 'fal' | 'gemini';
 export type KeySource = 'session' | 'local' | 'env' | 'none';
 
-export function loadApiKey(): { key: string; source: KeySource } {
+const STORAGE: Record<Provider, string> = {
+  signspeak: 'sl2a.signSpeakPublicKey',
+  fal: 'sl2a.falKey',
+  gemini: 'sl2a.geminiKey',
+};
+
+const ENV: Record<Provider, string | undefined> = {
+  signspeak: import.meta.env.VITE_SIGN_SPEAK_API_KEY as string | undefined,
+  fal: import.meta.env.VITE_FAL_KEY as string | undefined,
+  gemini: import.meta.env.VITE_GEMINI_API_KEY as string | undefined,
+};
+
+export function loadKey(p: Provider): { key: string; source: KeySource } {
   try {
-    const s = sessionStorage.getItem(STORAGE_KEY);
+    const s = sessionStorage.getItem(STORAGE[p]);
     if (s) return { key: s, source: 'session' };
-    const l = localStorage.getItem(STORAGE_KEY);
+    const l = localStorage.getItem(STORAGE[p]);
     if (l) return { key: l, source: 'local' };
   } catch {
-    /* storage disabled (private mode etc.): fall through */
+    /* storage disabled: fall through */
   }
-  const env = (import.meta.env.VITE_SIGN_SPEAK_API_KEY as string | undefined)?.trim();
-  if (env && env !== 'your_public_key_here') return { key: env, source: 'env' };
+  const env = ENV[p]?.trim();
+  if (env && !env.startsWith('your_')) return { key: env, source: 'env' };
   return { key: '', source: 'none' };
 }
 
-export function saveApiKey(key: string, remember: boolean): void {
-  clearApiKey();
+export function saveKey(p: Provider, key: string, remember: boolean): void {
+  clearKey(p);
   const k = key.trim();
   if (!k) return;
   try {
-    (remember ? localStorage : sessionStorage).setItem(STORAGE_KEY, k);
+    (remember ? localStorage : sessionStorage).setItem(STORAGE[p], k);
   } catch {
     /* ignore */
   }
 }
 
-export function clearApiKey(): void {
+export function clearKey(p: Provider): void {
   try {
-    sessionStorage.removeItem(STORAGE_KEY);
-    localStorage.removeItem(STORAGE_KEY);
+    sessionStorage.removeItem(STORAGE[p]);
+    localStorage.removeItem(STORAGE[p]);
   } catch {
     /* ignore */
   }
 }
 
-const MODEL_KEY = 'sl2a.signSpeakModel';
-export const loadModel = (fallback: string) => {
+/** Small persisted preferences (model ids, engine choice…). */
+export function loadPref<T extends string>(name: string, fallback: T): T {
   try {
-    return localStorage.getItem(MODEL_KEY) || fallback;
+    return (localStorage.getItem(`sl2a.pref.${name}`) as T) || fallback;
   } catch {
     return fallback;
   }
-};
-export const saveModel = (m: string) => {
+}
+export function savePref(name: string, value: string): void {
   try {
-    localStorage.setItem(MODEL_KEY, m);
+    localStorage.setItem(`sl2a.pref.${name}`, value);
   } catch {
     /* ignore */
   }
-};
+}
+
+/** Describes a Sign-Speak key by its documented prefix. */
+export function signSpeakKeyKind(key: string): 'publishable' | 'secret' | 'admin' | 'legacy' {
+  if (key.startsWith('s8k_pk_')) return 'publishable';
+  if (key.startsWith('s8k_sk_')) return 'secret';
+  if (key.startsWith('s8k_admin_')) return 'admin';
+  return 'legacy';
+}

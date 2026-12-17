@@ -1,0 +1,52 @@
+/**
+ * Mock engine (enable with ?mockart=1): draws a placeholder "AI image" from the
+ * prompt locally, so the whole sign -> prompt -> art pipeline can be tested
+ * without keys or network.
+ */
+
+import type { ArtCallbacks, ArtEngine } from './types';
+
+function hash(s: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193);
+  return h >>> 0;
+}
+
+export class MockEngine implements ArtEngine {
+  readonly realtime = false;
+  constructor(private cb: ArtCallbacks) {
+    cb.onStatus({ kind: 'ready', note: 'mock' });
+  }
+  streamFrame(): void {}
+  phrase(prompt: string, image: string): void {
+    this.cb.onStatus({ kind: 'working' });
+    const img = new Image();
+    img.onload = () => {
+      const c = document.createElement('canvas');
+      c.width = img.width || 512;
+      c.height = img.height || 512;
+      const ctx = c.getContext('2d')!;
+      ctx.drawImage(img, 0, 0);
+      let h = hash(prompt);
+      const rnd = () => ((h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d) >>> 0) / 2 ** 32);
+      const hue = h % 360;
+      const g = ctx.createLinearGradient(0, 0, c.width, c.height);
+      g.addColorStop(0, `hsla(${hue},70%,55%,0.75)`);
+      g.addColorStop(1, `hsla(${(hue + 120) % 360},70%,35%,0.75)`);
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, c.width, c.height);
+      for (let i = 0; i < 40; i++) {
+        ctx.fillStyle = `hsla(${(hue + rnd() * 90) % 360},80%,${40 + rnd() * 40}%,0.5)`;
+        ctx.beginPath();
+        ctx.arc(rnd() * c.width, rnd() * c.height, 10 + rnd() * c.width * 0.15, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      window.setTimeout(() => {
+        this.cb.onImage(c.toDataURL('image/png'), false);
+        this.cb.onStatus({ kind: 'ready', note: 'mock' });
+      }, 300);
+    };
+    img.src = image;
+  }
+  close(): void {}
+}

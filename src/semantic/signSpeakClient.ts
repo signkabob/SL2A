@@ -1,252 +1,334 @@
 /**
- * Minimal Sign-Speak sign-recognition client (no SDK dependency, so every byte
- * on the wire is visible here). Protocol mirrors the official
- * @sign-speak/react-sdk (see README for references):
+ * Sign-Speak /v1 real-time sign recognition, straight from the browser.
+ * Follows https://docs.sign-speak.com/guides/realtime exactly:
  *
- *  STREAMING (preferred, low latency)
- *    1. open  wss://api.sign-speak.com/stream-recognize-sign
- *    2. send  one JSON text frame of config:
- *               { api_key, model, single_recognition_mode: false,
- *                 slr_continuous: true, slice_length }
- *    3. send  binary WebM slices from a MediaRecorder every `slice_length` ms
- *    4. recv  JSON RecognitionResult frames (or the string "OUT_OF_QUOTA")
- *    5. send  "DONE" to finish
+ *   1. POST /v1/realtime/client_secrets      Authorization: Bearer <publishable key s8k_pk_…>
+ *        body { session: { modalities: ["slr"], slr: { model, interim, fps, continuous,
+ *               eagerness, sign_activity_detection } } }
+ *        Preview fields need the header  Sign-Speak-Beta: slr-continuous, sign-activity-detection
+ *        -> { client_secret: { value: "s8k_cs_…" }, ice_servers: [...] }
+ *   2. RTCPeerConnection with a data channel "sign-speak-events", an AUDIO section first
+ *      (a send-only transceiver; we never use the microphone), then the camera VIDEO track.
+ *   3. POST /v1/realtime/calls   Authorization: Bearer <client secret>, Content-Type: application/sdp
+ *        body = SDP offer (sent after ICE gathering, so no trickle PATCH is needed)
+ *        -> 201, SDP answer, Location: call URL
+ *   4. Events on the data channel: session.waiting -> session.admitted -> slr.transcript.delta
+ *      (continuous mode: segments with status tentative | finalizing | final) -> slr.transcript.done.
+ *      With Sign Activity Detection autotrigger, recognition starts/stops on its own (hands-free).
+ *   5. Hang up: DELETE <call URL>, close the peer connection.
  *
- *  REST FALLBACK (if the socket cannot be used)
- *    POST https://api.sign-speak.com/recognize-sign
- *         headers: Content-Type: application/json, X-api-key: <key>
- *         body:    { payload: <base64 video>, model, request_class: "BLOCKING",
- *                    single_recognition_mode: false }
- *    A 202 response returns { batch_id }; poll GET /recognize-sign/<batch_id>.
- *
- * The client emits results to a callback and NOTHING ELSE. It never renders text.
+ * Errors are surfaced verbatim (HTTP status + Sign-Speak error code) so a bad key,
+ * missing credits or a disabled feature is visible instead of silently "off".
  */
 
 import { SIGN_SPEAK } from '../config';
+import { signSpeakKeyKind } from './apiKey';
 
+/** One recognised phrase. `status` follows Sign-Speak's continuous-mode segments. */
+export interface TranscriptSegment {
+  id: string;
+  text: string;
+  start: number;
+  end: number;
+  status: 'tentative' | 'finalizing' | 'final';
+}
+
+/** A full update for one utterance. Replace (don't append) the previous segments of the same item. */
+export interface TranscriptUpdate {
+  itemId: string;
+  segments: TranscriptSegment[];
+  /** true for slr.transcript.done: every segment is final. */
+  done: boolean;
+  confidence: number | null;
+}
+
+/** Legacy-shaped result, still consumed by SemanticModulator and the element lexicon. */
 export interface RecognitionPrediction {
-  feedback_id?: string;
   timestamp_start_sec: number | null;
   timestamp_end_sec: number | null;
-  /** true once the recogniser has locked this segment ("final"). */
   finished: boolean;
   prediction: string;
   confidence: number;
 }
 export interface RecognitionResult {
-  feedback_id?: string;
   prediction: RecognitionPrediction[];
+}
+
+export function toRecognitionResult(u: TranscriptUpdate): RecognitionResult {
+  return {
+    prediction: u.segments.map((s) => ({
+      timestamp_start_sec: s.start,
+      timestamp_end_sec: s.end,
+      finished: s.status === 'final',
+      prediction: s.text,
+      confidence: u.confidence ?? (s.status === 'final' ? 0.7 : 0.5),
+    })),
+  };
 }
 
 export type SemanticStatus =
   | { kind: 'off' }
   | { kind: 'connecting' }
-  | { kind: 'streaming' }
-  | { kind: 'rest' }
+  | { kind: 'waiting'; position: number | null }
+  | { kind: 'streaming'; signing?: boolean }
   | { kind: 'error'; message: string };
 
 export interface SignSpeakOptions {
   apiKey: string;
   model: string;
+  /** Hands-free: Sign Activity Detection starts/stops recognition automatically. */
+  handsFree: boolean;
   stream: MediaStream;
-  onResult: (r: RecognitionResult) => void;
+  onTranscript: (u: TranscriptUpdate) => void;
   onStatus: (s: SemanticStatus) => void;
 }
 
-function pickMimeType(): string | undefined {
-  const candidates = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm', 'video/mp4'];
-  return candidates.find((m) => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(m));
+interface ApiErrorBody {
+  error?: { code?: string; message?: string; param?: string };
 }
 
-function blobToBase64(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const r = new FileReader();
-    r.onload = () => resolve(String(r.result).split(',')[1] ?? '');
-    r.onerror = reject;
-    r.readAsDataURL(blob);
-  });
+async function describeHttpError(res: Response): Promise<string> {
+  let body: ApiErrorBody = {};
+  try {
+    body = (await res.json()) as ApiErrorBody;
+  } catch {
+    /* not JSON */
+  }
+  const code = body.error?.code ?? '';
+  const msg = body.error?.message ?? res.statusText;
+  const hints: Record<string, string> = {
+    invalid_api_key: 'key unknown, revoked, or a legacy key; create a publishable key (s8k_pk_…) in the Sign-Speak dashboard',
+    missing_api_key: 'no key was sent',
+    wrong_key_type: 'this key type cannot open real-time sessions',
+    insufficient_credits: 'the account has no credits left',
+    account_suspended: 'the account is suspended',
+    realtime_disabled: "this key's real-time sessions are set to 0",
+    beta_required: 'hands-free/continuous preview not enabled for this account; try turning hands-free off',
+    quota_exceeded: "the key's quota or credit budget is used up",
+    too_many_waiting: 'too many sessions waiting; close other tabs',
+    overloaded: 'Sign-Speak has no capacity right now; try again shortly',
+  };
+  return `HTTP ${res.status}${code ? ` ${code}` : ''}: ${hints[code] ?? msg}`;
 }
 
 export class SignSpeakClient {
-  private socket: WebSocket | null = null;
-  private recorder: MediaRecorder | null = null;
+  private pc: RTCPeerConnection | null = null;
+  private events: RTCDataChannel | null = null;
+  private callUrl: string | null = null;
+  private clientSecret: string | null = null;
+  private videoTrack: MediaStreamTrack | null = null;
   private stopped = false;
-  private gotMessage = false;
-  private restTimer: number | null = null;
-  private restBusy = false;
-  private videoOnly: MediaStream;
+  private manualTimer: number | null = null;
 
-  constructor(private opts: SignSpeakOptions) {
-    // Send video only; never upload microphone audio.
-    this.videoOnly = new MediaStream(opts.stream.getVideoTracks());
-  }
+  constructor(private opts: SignSpeakOptions) {}
 
-  start(): void {
-    if (typeof MediaRecorder === 'undefined') {
-      this.opts.onStatus({ kind: 'error', message: 'MediaRecorder unsupported in this browser' });
+  async start(): Promise<void> {
+    const kind = signSpeakKeyKind(this.opts.apiKey);
+    if (kind === 'legacy') {
+      this.fail('this looks like a legacy key. The /v1 API needs a publishable key (s8k_pk_…) from the Sign-Speak dashboard');
       return;
     }
-    this.startStreaming();
+    if (kind === 'admin') {
+      this.fail('admin keys only work on /admin endpoints; use a publishable key (s8k_pk_…)');
+      return;
+    }
+    if (typeof RTCPeerConnection === 'undefined') {
+      this.fail('WebRTC is not available in this browser');
+      return;
+    }
+    this.opts.onStatus({ kind: 'connecting' });
+    try {
+      await this.mintSecret();
+      if (this.stopped) return;
+      await this.openCall();
+    } catch (err) {
+      if (this.stopped) return;
+      const msg = err instanceof Error ? err.message : String(err);
+      // fetch() rejects with a TypeError only when the request never got an answer.
+      this.fail(err instanceof TypeError ? `could not reach api.sign-speak.com (${msg}); check your connection or ad-blocker` : msg);
+    }
   }
 
-  stop(): void {
-    this.stopped = true;
-    if (this.restTimer !== null) window.clearTimeout(this.restTimer);
+  /** Step 1: one-session client secret, minted with the publishable key. */
+  private async mintSecret(): Promise<RTCIceServer[]> {
+    const slr: Record<string, unknown> = {
+      model: this.opts.model,
+      interim: { model: SIGN_SPEAK.interimModel, rate_hz: SIGN_SPEAK.interimRateHz },
+      fps: SIGN_SPEAK.fps,
+      continuous: true,
+      eagerness: SIGN_SPEAK.eagerness,
+    };
+    const betas = ['slr-continuous'];
+    if (this.opts.handsFree) {
+      slr.sign_activity_detection = { enabled: true, autotrigger: true };
+      betas.push('sign-activity-detection');
+    }
+    const res = await fetch(`${SIGN_SPEAK.apiBase}/realtime/client_secrets`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${this.opts.apiKey}`,
+        'Content-Type': 'application/json',
+        'Sign-Speak-Beta': betas.join(', '),
+      },
+      body: JSON.stringify({ expires_after_seconds: 120, session: { modalities: ['slr'], slr } }),
+    });
+    if (!res.ok) throw new Error(await describeHttpError(res));
+    const data = (await res.json()) as { client_secret: { value: string }; ice_servers?: RTCIceServer[] };
+    this.clientSecret = data.client_secret.value;
+    this.iceServers = data.ice_servers ?? [];
+    return this.iceServers;
+  }
+  private iceServers: RTCIceServer[] = [];
+
+  /** Steps 2–3: peer connection + SDP offer/answer. */
+  private async openCall(): Promise<void> {
+    const pc = new RTCPeerConnection({ iceServers: this.iceServers });
+    this.pc = pc;
+    const events = pc.createDataChannel('sign-speak-events');
+    this.events = events;
+    events.onmessage = (e) => this.onEvent(e.data);
+
+    // Audio section first (required by the server), but send no microphone.
+    pc.addTransceiver('audio', { direction: 'sendonly' });
+    // A clone of the camera track, downscaled for Sign-Speak without affecting MediaPipe.
+    const cam = this.opts.stream.getVideoTracks()[0];
+    if (!cam) throw new Error('no camera track');
+    const track = cam.clone();
+    this.videoTrack = track;
     try {
-      if (this.recorder && this.recorder.state !== 'inactive') this.recorder.stop();
+      await track.applyConstraints({ width: { ideal: SIGN_SPEAK.sendWidth }, height: { ideal: SIGN_SPEAK.sendHeight } });
     } catch {
-      /* ignore */
+      /* keep the native size */
     }
-    this.recorder = null;
-    if (this.socket) {
-      try {
-        if (this.socket.readyState === WebSocket.OPEN) this.socket.send('DONE');
-        this.socket.close();
-      } catch {
-        /* ignore */
+    pc.addTrack(track, new MediaStream([track]));
+
+    pc.onconnectionstatechange = () => {
+      if (this.stopped) return;
+      if (pc.connectionState === 'failed') this.fail('WebRTC connection failed (a firewall may be blocking it)');
+    };
+
+    await pc.setLocalDescription(await pc.createOffer());
+    await this.iceGatheringDone(pc, 2500);
+    if (this.stopped) return;
+
+    const res = await fetch(`${SIGN_SPEAK.apiBase}/realtime/calls`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${this.clientSecret}`, 'Content-Type': 'application/sdp' },
+      body: pc.localDescription!.sdp,
+    });
+    if (res.status !== 201) throw new Error(await describeHttpError(res));
+    const loc = res.headers.get('Location');
+    this.callUrl = loc ? new URL(loc, 'https://api.sign-speak.com').toString() : null;
+    await pc.setRemoteDescription({ type: 'answer', sdp: await res.text() });
+    this.opts.onStatus({ kind: 'waiting', position: null });
+  }
+
+  /** Wait for ICE gathering so every candidate is in the offer (no trickle needed). */
+  private iceGatheringDone(pc: RTCPeerConnection, timeoutMs: number): Promise<void> {
+    if (pc.iceGatheringState === 'complete') return Promise.resolve();
+    return new Promise((resolve) => {
+      const t = window.setTimeout(resolve, timeoutMs);
+      pc.addEventListener('icegatheringstatechange', () => {
+        if (pc.iceGatheringState === 'complete') {
+          window.clearTimeout(t);
+          resolve();
+        }
+      });
+    });
+  }
+
+  private send(event: Record<string, unknown>) {
+    if (this.events?.readyState === 'open') {
+      this.events.send(JSON.stringify({ event_id: crypto.randomUUID(), ...event }));
+    }
+  }
+
+  /** Step 4: server events. */
+  private onEvent(raw: unknown) {
+    if (typeof raw !== 'string') return;
+    let ev: Record<string, any>;
+    try {
+      ev = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    switch (ev.type) {
+      case 'session.waiting':
+        this.opts.onStatus({ kind: 'waiting', position: ev.queue_position ?? null });
+        break;
+      case 'session.admitted':
+        this.opts.onStatus({ kind: 'streaming' });
+        if (!this.opts.handsFree) this.startManualUtterances();
+        break;
+      case 'sign_activity_detection.activity':
+      case 'hotsign.activity':
+        this.opts.onStatus({ kind: 'streaming', signing: ev.state === 'signing' });
+        break;
+      case 'slr.transcript.delta':
+      case 'slr.transcript.done': {
+        const done = ev.type === 'slr.transcript.done';
+        const segments: TranscriptSegment[] = (ev.segments ?? []).map((s: any, i: number) => ({
+          id: String(s.id ?? `${ev.item_id}-${i}`),
+          text: String(s.text ?? ''),
+          start: Number(s.start ?? 0),
+          end: Number(s.end ?? 0),
+          status: done ? 'final' : (s.status ?? 'tentative'),
+        }));
+        // Non-continuous deltas may only carry `text`.
+        if (!segments.length && ev.text) {
+          segments.push({ id: `${ev.item_id}-all`, text: ev.text, start: 0, end: 0, status: done ? 'final' : 'tentative' });
+        }
+        this.opts.onTranscript({ itemId: String(ev.item_id ?? ''), segments, done, confidence: ev.confidence ?? null });
+        break;
       }
-      this.socket = null;
+      case 'error': {
+        const e = ev.error ?? {};
+        const msg = `${e.code ?? 'error'}: ${e.message ?? 'unknown error'}`;
+        if (ev.fatal) this.fail(msg);
+        else console.warn('[sign-speak]', msg);
+        break;
+      }
+      case 'session.ended':
+        if (!this.stopped && ev.reason !== 'hung_up') this.fail(`session ended (${ev.reason})`);
+        break;
     }
+  }
+
+  /** Without hands-free mode: one long utterance, restarted periodically. */
+  private startManualUtterances() {
+    this.send({ type: 'slr.start' });
+    this.manualTimer = window.setInterval(() => {
+      this.send({ type: 'slr.stop' });
+      this.send({ type: 'slr.start' });
+    }, SIGN_SPEAK.manualUtteranceMs);
+  }
+
+  private fail(message: string) {
+    this.teardown();
+    this.opts.onStatus({ kind: 'error', message });
+  }
+
+  /** Step 5: hang up. */
+  stop(): void {
+    this.teardown();
     this.opts.onStatus({ kind: 'off' });
   }
 
-  // ---- WebSocket streaming --------------------------------------------------
-
-  private startStreaming(): void {
-    this.opts.onStatus({ kind: 'connecting' });
-    let opened = false;
-    const ws = new WebSocket(SIGN_SPEAK.wsUrl);
-    ws.binaryType = 'arraybuffer';
-    this.socket = ws;
-
-    ws.onopen = () => {
-      opened = true;
-      ws.send(
-        JSON.stringify({
-          api_key: this.opts.apiKey,
-          model: this.opts.model,
-          single_recognition_mode: false,
-          slr_continuous: true,
-          slice_length: SIGN_SPEAK.sliceLengthMs,
-        }),
-      );
-      this.opts.onStatus({ kind: 'streaming' });
-      const mimeType = pickMimeType();
-      const rec = new MediaRecorder(this.videoOnly, { mimeType, videoBitsPerSecond: 1_000_000 });
-      rec.ondataavailable = async (e) => {
-        if (e.data.size > 0 && ws.readyState === WebSocket.OPEN) ws.send(await e.data.arrayBuffer());
-      };
-      rec.start(SIGN_SPEAK.sliceLengthMs);
-      this.recorder = rec;
-    };
-
-    ws.onmessage = (ev) => {
-      this.gotMessage = true;
-      if (typeof ev.data !== 'string') return;
-      let data: unknown;
-      try {
-        data = JSON.parse(ev.data);
-      } catch {
-        return; // non-JSON control text
-      }
-      if (data === 'OUT_OF_QUOTA') {
-        this.opts.onStatus({ kind: 'error', message: 'Sign-Speak quota exceeded' });
-        this.stop();
-        return;
-      }
-      if (data && typeof data === 'object' && Array.isArray((data as RecognitionResult).prediction)) {
-        this.opts.onResult(data as RecognitionResult);
-      }
-    };
-
-    ws.onclose = (ev) => {
-      if (this.stopped) return;
-      try {
-        if (this.recorder && this.recorder.state !== 'inactive') this.recorder.stop();
-      } catch {
-        /* ignore */
-      }
-      this.recorder = null;
-      this.socket = null;
-      // Auth failures typically close early with a policy code (1008) or 4xxx.
-      if (ev.code === 1008 || (ev.code >= 4000 && ev.code < 4100)) {
-        this.opts.onStatus({ kind: 'error', message: `Key rejected (code ${ev.code})` });
-        return;
-      }
-      // Could not stream (blocked, network, protocol): fall back to REST clips.
-      if (!opened || !this.gotMessage) {
-        console.info('[sign-speak] websocket unavailable, using REST fallback', ev.code, ev.reason);
-        this.startRest();
-      } else {
-        // We were streaming fine: reconnect after a pause.
-        window.setTimeout(() => !this.stopped && this.startStreaming(), 2000);
-      }
-    };
-    ws.onerror = () => {
-      /* onclose follows and decides what to do */
-    };
-  }
-
-  // ---- REST fallback -------------------------------------------------------
-
-  private startRest(): void {
-    if (this.stopped) return;
-    this.opts.onStatus({ kind: 'rest' });
-    this.recordClipLoop();
-  }
-
-  /** Record a self-contained clip, send it, repeat. At most one request in flight. */
-  private recordClipLoop(): void {
-    if (this.stopped) return;
-    const chunks: Blob[] = [];
-    const mimeType = pickMimeType();
-    const rec = new MediaRecorder(this.videoOnly, { mimeType, videoBitsPerSecond: 800_000 });
-    this.recorder = rec;
-    rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
-    rec.onstop = () => {
-      if (this.stopped) return;
-      const blob = new Blob(chunks, { type: mimeType ?? 'video/webm' });
-      if (!this.restBusy) void this.sendClip(blob);
-      this.recordClipLoop();
-    };
-    rec.start();
-    this.restTimer = window.setTimeout(() => rec.state !== 'inactive' && rec.stop(), SIGN_SPEAK.restClipMs);
-  }
-
-  private async sendClip(blob: Blob): Promise<void> {
-    this.restBusy = true;
-    try {
-      const headers = { 'Content-Type': 'application/json', 'X-api-key': this.opts.apiKey };
-      const body = JSON.stringify({
-        payload: await blobToBase64(blob),
-        model: this.opts.model,
-        request_class: 'BLOCKING',
-        single_recognition_mode: false,
-      });
-      let res = await fetch(`${SIGN_SPEAK.restBase}/recognize-sign`, { method: 'POST', headers, body });
-      if (res.status === 401 || res.status === 403) {
-        this.opts.onStatus({ kind: 'error', message: `Key rejected (HTTP ${res.status})` });
-        this.stop();
-        return;
-      }
-      if (res.status === 202) {
-        const { batch_id } = (await res.json()) as { batch_id: string };
-        for (let i = 0; i < 15 && !this.stopped; i++) {
-          await new Promise((r) => setTimeout(r, 1000));
-          res = await fetch(`${SIGN_SPEAK.restBase}/recognize-sign/${batch_id}`, { headers });
-          if (res.ok && res.status !== 202) break;
-        }
-      }
-      if (!res.ok || res.status === 202) return;
-      const data = (await res.json()) as RecognitionResult;
-      // A REST clip is a closed segment, so every prediction is effectively final.
-      if (Array.isArray(data.prediction)) {
-        this.opts.onResult({ ...data, prediction: data.prediction.map((p) => ({ ...p, finished: true })) });
-      }
-    } catch (err) {
-      console.warn('[sign-speak] REST request failed', err);
-    } finally {
-      this.restBusy = false;
+  private teardown() {
+    this.stopped = true;
+    if (this.manualTimer !== null) window.clearInterval(this.manualTimer);
+    if (this.callUrl && this.clientSecret) {
+      fetch(this.callUrl, { method: 'DELETE', headers: { Authorization: `Bearer ${this.clientSecret}` } }).catch(() => {});
     }
+    this.callUrl = null;
+    try {
+      this.events?.close();
+      this.pc?.close();
+    } catch {
+      /* ignore */
+    }
+    this.videoTrack?.stop();
+    this.pc = null;
+    this.events = null;
   }
 }

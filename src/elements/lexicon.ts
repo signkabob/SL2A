@@ -1,6 +1,5 @@
 /**
- * Cloud path: recognised English words -> element. Used only to pick an element;
- * the words are discarded immediately and never displayed.
+ * Cloud path: words recognised by Sign-Speak -> element (FIRE, OCEAN, STORM…).
  */
 import type { RecognitionResult } from '../semantic/signSpeakClient';
 import type { ElementDetection, ElementId } from './types';
@@ -15,7 +14,7 @@ const LEXICON: Record<ElementId, string[]> = {
 const WORD_TO_ELEMENT = new Map<string, ElementId>();
 for (const [el, words] of Object.entries(LEXICON) as [ElementId, string[]][]) words.forEach((w) => WORD_TO_ELEMENT.set(w, el));
 
-/** Returns element detections found in a recognition result (no text retained). */
+/** Returns element detections found in a recognition result . */
 export function elementsFromRecognition(result: RecognitionResult): ElementDetection[] {
   const out: ElementDetection[] = [];
   for (const p of result.prediction) {

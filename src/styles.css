@@ -107,3 +107,31 @@ select option { background: #1c1a24; }
 .record-ring .big { font-size: 44px; font-weight: 700; }
 .record-ring.recording .big { font-size: 26px; }
 @keyframes rec { 50% { box-shadow: 0 0 0 18px rgba(255, 77, 109, 0.15); } }
+
+/* AI & keys panel */
+.settings.wide { width: min(420px, calc(100% - 32px)); max-height: calc(100% - 150px); overflow: auto; }
+.settings details { margin-top: 12px; border-top: 1px solid var(--border); padding-top: 10px; }
+.settings summary { cursor: pointer; font-weight: 600; font-size: 14px; }
+.settings .muted { font-size: 12.5px; line-height: 1.45; }
+.settings .row { align-items: center; flex-wrap: wrap; }
+.settings .src { font-size: 11px; }
+.settings code { font-size: 11.5px; }
+.error.small, .small { font-size: 12px; }
+.settings .error.small { color: #ff9b9b; margin: 6px 0 0; }
+.settings input[type='range'] { accent-color: var(--accent); width: 150px; }
+
+/* AI layer */
+.layer.ai { transition: opacity 0.3s; }
+
+/* Optional caption */
+.caption {
+  position: absolute; left: 50%; bottom: 128px; transform: translateX(-50%); max-width: min(900px, 90%);
+  padding: 8px 16px; border-radius: 10px; background: rgba(10, 10, 14, 0.55); color: #fff; font-size: 20px;
+  text-align: center; backdrop-filter: blur(6px); pointer-events: none; transition: opacity 1.2s;
+}
+.caption.stale { opacity: 0.35; }
+.caption .interim { opacity: 0.6; font-style: italic; }
+
+/* Debug: inject a phrase as if it were signed */
+.inject { position: absolute; left: 16px; top: 16px; display: flex; gap: 6px; z-index: 5; }
+.inject input { width: 240px; }

@@ -1,109 +1,218 @@
 import { useState } from 'react';
 import { SIGN_SPEAK } from '../config';
-import type { KeySource } from '../semantic/apiKey';
+import type { ArtStatus, EngineId } from '../artai/types';
+import { signSpeakKeyKind, type KeySource, type Provider } from '../semantic/apiKey';
 import type { SemanticStatus } from '../semantic/signSpeakClient';
 
+export interface KeyInfo {
+  source: KeySource;
+  key: string;
+}
+
 export interface SettingsPanelProps {
-  keySource: KeySource;
-  hasKey: boolean;
+  keys: Record<Provider, KeyInfo>;
+  onSaveKey: (p: Provider, key: string, remember: boolean) => void;
+  onForgetKey: (p: Provider) => void;
+  // Sign-Speak
   model: string;
-  status: SemanticStatus;
-  onSaveKey: (key: string, remember: boolean) => void;
-  onForgetKey: () => void;
   onModel: (m: string) => void;
+  handsFree: boolean;
+  onHandsFree: (v: boolean) => void;
+  status: SemanticStatus;
+  // Art AI
+  engine: EngineId;
+  engines: EngineId[];
+  onEngine: (e: EngineId) => void;
+  artStatus: ArtStatus;
+  aiOpacity: number;
+  onAiOpacity: (v: number) => void;
+  maxPerMin: number;
+  onMaxPerMin: (v: number) => void;
+  enhance: boolean;
+  onEnhance: (v: boolean) => void;
+  onGenerate: () => void;
   onClose: () => void;
 }
 
 const SOURCE_TEXT: Record<KeySource, string> = {
-  session: 'Using your key for this tab only (sessionStorage).',
-  local: 'Using your key remembered on this device (localStorage).',
-  env: 'Using VITE_SIGN_SPEAK_API_KEY from your local .env (dev only).',
-  none: 'No key: running in Local-Only MediaPipe Mode.',
+  session: 'Key set for this tab only (sessionStorage).',
+  local: 'Key remembered on this device (localStorage).',
+  env: 'Key from your local .env (dev only).',
+  none: 'No key set.',
 };
 
-/** Collapsible "Bring Your Own API Key" panel. */
-export function SettingsPanel(p: SettingsPanelProps) {
+const ENGINE_NAME: Record<EngineId, string> = {
+  off: 'Off (paint only)',
+  fal: 'fal.ai: realtime',
+  gemini: 'Gemini: image per phrase',
+  mock: 'Mock (testing)',
+};
+
+function KeyForm({ provider, info, placeholder, onSave, onForget }: {
+  provider: Provider;
+  info: KeyInfo;
+  placeholder: string;
+  onSave: (p: Provider, k: string, remember: boolean) => void;
+  onForget: (p: Provider) => void;
+}) {
   const [draft, setDraft] = useState('');
   const [remember, setRemember] = useState(false);
-  const known = (SIGN_SPEAK.models as readonly string[]).includes(p.model);
-  const [custom, setCustom] = useState(known ? '' : p.model);
-
   return (
-    <aside className="settings" aria-label="Sign-Speak settings">
-      <header>
-        <h2>Bring your own API key</h2>
-        <button className="close" onClick={p.onClose} aria-label="Close settings">×</button>
-      </header>
-
-      <p className="muted">
-        Optional. A <a href="https://sign-speak.com" target="_blank" rel="noreferrer">Sign-Speak</a> key adds a
-        silent <em>semantic layer</em>: what you sign gently shifts the palette, background wash and motifs.
-        Recognised words are <strong>never displayed</strong>.
-      </p>
-      <p className="warn">
-        Paste a <strong>public</strong> (browser-safe) key only. It stays in your browser and is sent only to
-        api.sign-speak.com. With a key set, short webcam video clips (no audio) go to Sign-Speak for recognition.
-      </p>
-
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          p.onSaveKey(draft, remember);
-          setDraft('');
-        }}
-      >
-        <input
-          type="password"
-          autoComplete="off"
-          spellCheck={false}
-          placeholder={p.hasKey ? '•••••••• (key set, paste to replace)' : 'Paste your public key'}
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          aria-label="Sign-Speak public API key"
-        />
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        onSave(provider, draft, remember);
+        setDraft('');
+      }}
+    >
+      <input
+        type="password"
+        autoComplete="off"
+        spellCheck={false}
+        placeholder={info.key ? '•••••••• (key set, paste to replace)' : placeholder}
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        aria-label={`${provider} API key`}
+      />
+      <div className="row">
         <label className="check">
           <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
           Remember on this device
         </label>
+      </div>
+      <div className="row">
+        <button type="submit" disabled={!draft.trim()}>Use key</button>
+        <button type="button" onClick={() => onForget(provider)} disabled={!info.key || info.source === 'env'}>
+          Forget
+        </button>
+        <small className="muted src">{SOURCE_TEXT[info.source]}</small>
+      </div>
+    </form>
+  );
+}
+
+function semText(s: SemanticStatus): string {
+  switch (s.kind) {
+    case 'off':
+      return 'off';
+    case 'connecting':
+      return 'connecting…';
+    case 'waiting':
+      return `waiting for a free slot${s.position ? ` (#${s.position} in queue)` : ''}`;
+    case 'streaming':
+      return s.signing === undefined ? 'live' : s.signing ? 'live: signing detected' : 'live: idle';
+    case 'error':
+      return `error: ${s.message}`;
+  }
+}
+
+function artText(s: ArtStatus): string {
+  switch (s.kind) {
+    case 'off':
+      return 'off';
+    case 'ready':
+      return `ready${s.note ? ` (${s.note})` : ''}`;
+    case 'working':
+      return 'generating…';
+    case 'limited':
+      return s.note;
+    case 'error':
+      return `error: ${s.message}`;
+  }
+}
+
+/** "Bring your own keys" panel: Sign-Speak recognition + art AI providers. */
+export function SettingsPanel(p: SettingsPanelProps) {
+  const ss = p.keys.signspeak;
+  const kind = ss.key ? signSpeakKeyKind(ss.key) : null;
+  const needsKey = p.engine === 'fal' || p.engine === 'gemini';
+
+  return (
+    <aside className="settings wide" aria-label="AI settings">
+      <header>
+        <h2>AI &amp; keys</h2>
+        <button className="close" onClick={p.onClose} aria-label="Close settings">×</button>
+      </header>
+      <p className="warn">
+        Keys stay in your browser and are sent only to that provider's API. Only Sign-Speak receives
+        camera video (no audio). The art AI receives small snapshots of the <em>painting</em>, never the camera.
+      </p>
+
+      <details open>
+        <summary>1 · Sign recognition: Sign-Speak</summary>
+        <p className="muted">
+          Recognises your signing with Sign-Speak's pretrained model (no training needed). Create a{' '}
+          <strong>publishable key</strong> (starts with <code>s8k_pk_</code>) in the{' '}
+          <a href="https://sign-speak.com" target="_blank" rel="noreferrer">Sign-Speak dashboard</a>. Keys from the
+          older API do not work.
+        </p>
+        <KeyForm provider="signspeak" info={ss} placeholder="s8k_pk_…" onSave={p.onSaveKey} onForget={p.onForgetKey} />
+        {kind === 'legacy' && <p className="error small">This key doesn't look like a /v1 key. Create a publishable key (s8k_pk_…).</p>}
+        {kind === 'secret' && <p className="error small">This is a secret key. It works, but never use it on a public page: create a publishable key instead.</p>}
+        <label className="field">
+          <span>Model</span>
+          <select value={p.model} onChange={(e) => p.onModel(e.target.value)}>
+            {SIGN_SPEAK.models.map((m) => (
+              <option key={m} value={m}>{m}</option>
+            ))}
+          </select>
+        </label>
+        <label className="check" title="Sign Activity Detection starts and stops recognition automatically (preview feature)">
+          <input type="checkbox" checked={p.handsFree} onChange={(e) => p.onHandsFree(e.target.checked)} />
+          Hands-free (auto-detect when you sign)
+        </label>
+        <p className="status">Status: <strong>{semText(p.status)}</strong></p>
+      </details>
+
+      <details open>
+        <summary>2 · Art AI</summary>
+        <label className="field">
+          <span>Engine</span>
+          <select value={p.engine} onChange={(e) => p.onEngine(e.target.value as EngineId)}>
+            {p.engines.map((e) => (
+              <option key={e} value={e}>{ENGINE_NAME[e]}</option>
+            ))}
+          </select>
+        </label>
+        {p.engine === 'fal' && (
+          <>
+            <p className="muted">
+              Re-paints your canvas several times a second, steered by what you sign. Key from{' '}
+              <a href="https://fal.ai/dashboard/keys" target="_blank" rel="noreferrer">fal.ai/dashboard/keys</a>. Set a
+              spending limit on it: every frame is a paid request.
+            </p>
+            <KeyForm provider="fal" info={p.keys.fal} placeholder="fal key (id:secret)" onSave={p.onSaveKey} onForget={p.onForgetKey} />
+          </>
+        )}
+        {(p.engine === 'gemini' || p.enhance) && (
+          <>
+            <p className="muted">
+              {p.engine === 'gemini' ? 'Creates a new painting each time you finish a phrase (a few seconds each). ' : 'Used to enhance prompts. '}
+              Key from <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">Google AI Studio</a>.
+              Restrict it to the Generative Language API and to this site.
+            </p>
+            <KeyForm provider="gemini" info={p.keys.gemini} placeholder="Gemini API key" onSave={p.onSaveKey} onForget={p.onForgetKey} />
+          </>
+        )}
+        <label className="check" title="A Gemini text model rewrites the signed phrase (often ASL gloss) into a vivid scene before it is painted">
+          <input type="checkbox" checked={p.enhance} onChange={(e) => p.onEnhance(e.target.checked)} />
+          Enhance prompts with Gemini text
+        </label>
+        <label className="field">
+          <span>AI layer opacity</span>
+          <input type="range" min={0} max={1} step={0.05} value={p.aiOpacity} onChange={(e) => p.onAiOpacity(Number(e.target.value))} />
+        </label>
+        <label className="field" title="Cost guard: maximum art requests per minute">
+          <span>Max requests / min: {p.maxPerMin}</span>
+          <input type="range" min={2} max={180} step={1} value={p.maxPerMin} onChange={(e) => p.onMaxPerMin(Number(e.target.value))} />
+        </label>
         <div className="row">
-          <button type="submit" disabled={!draft.trim()}>Use key</button>
-          <button type="button" onClick={p.onForgetKey} disabled={!p.hasKey || p.keySource === 'env'}>
-            Forget key
+          <button onClick={p.onGenerate} disabled={p.engine === 'off' || (needsKey && !p.keys[p.engine as Provider].key)}>
+            Generate now
           </button>
         </div>
-      </form>
-
-      <label className="field">
-        <span>Model</span>
-        <select
-          value={known ? p.model : 'custom'}
-          onChange={(e) => (e.target.value === 'custom' ? p.onModel(custom || SIGN_SPEAK.defaultModel) : p.onModel(e.target.value))}
-        >
-          {SIGN_SPEAK.models.map((m) => (
-            <option key={m} value={m}>
-              {m}
-            </option>
-          ))}
-          <option value="custom">custom…</option>
-        </select>
-      </label>
-      {!known && (
-        <input
-          className="custom-model"
-          value={custom}
-          onChange={(e) => setCustom(e.target.value)}
-          onBlur={() => custom.trim() && p.onModel(custom.trim())}
-          placeholder="model id"
-          aria-label="Custom model id"
-        />
-      )}
-
-      <p className="status">
-        {SOURCE_TEXT[p.keySource]}
-        <br />
-        Status: <strong>{p.status.kind}</strong>
-        {p.status.kind === 'error' && <> ({p.status.message})</>}
-      </p>
+        <p className="status">Status: <strong>{artText(p.artStatus)}</strong></p>
+      </details>
     </aside>
   );
 }

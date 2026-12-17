@@ -2,7 +2,12 @@
 
 SL2A turns live **American Sign Language** from your webcam into an expressive **painting**, in the browser. Where you sign, how fast you move, how tense your hands are, and what your face is doing all shape the brushstrokes.
 
-**No text is ever shown.** The app never renders English words, subtitles or a transcript. If you add a Sign-Speak key, meaning is used only as a silent background influence on the painting's mood.
+With two optional keys it goes further, and needs **no training**:
+
+1. **Sign-Speak** (pretrained sign recognition) reads what you sign.
+2. An **art AI** (**fal.ai** realtime or **Google Gemini**) turns that phrase, plus your strokes, the active element and your facial mood, into a painting behind your live brushwork.
+
+Recognised words are used as the art prompt. They appear on screen only if you turn on the **CC** caption toggle (off by default).
 
 Live site (once deployed): `https://<your-user>.github.io/SL2A/`
 
@@ -12,15 +17,15 @@ Live site (once deployed): `https://<your-user>.github.io/SL2A/`
 
 ```
                 ┌──────────────────── LOCAL (every frame, ~30–60 FPS) ─────────────────────┐
- webcam ──┬───► LandmarkTracker ──► FeatureExtractor ──────────────────────► Painter ──► canvas
-          │     (MediaPipe hands,    (One-Euro smoothing, torso-relative        ▲  (strokes,
-          │      pose, face)          space, velocity, tension, symmetry,       │   trails,
-          │                           facial markers)                           │   particles)
-          │                                                                     │
-          └───► SignSpeakClient ──► SemanticModulator ──── mood only ───────────┘
-                (WebSocket stream     (words → hue / valence / wash / motifs;
-                 or REST clips)        words are discarded immediately)
-                └──────────────────── CLOUD (async, optional) ──────────────────┘
+ webcam ──┬───► LandmarkTracker ──► FeatureExtractor ──┬───────────────────► Painter ──► paint + fx layers
+          │     (MediaPipe hands,    (One-Euro, torso-   └─► element signs ──► ElementFx      │
+          │      pose, face)          relative space…)        (offline fallback)  ▲          │ snapshot
+          │                                                                      │          ▼ (never the camera)
+          └───► SignSpeakClient ──► PhraseBuffer ──┬──► element words ───────────┘   promptBuilder
+                (/v1 WebRTC, IRIS)  (rolling phrase,├──► SemanticModulator (mood)            │
+                                     locked words)  ├──► CC caption (optional)               ▼
+                                                    └──► phrase ───────────────► art engine: fal.ai realtime
+                └───────────── CLOUD (async, optional, your own keys) ──────────┘  or Gemini ─► AiLayer (crossfade)
 ```
 
 Each layer is a separate, readable TypeScript module:
@@ -32,9 +37,15 @@ Each layer is a separate, readable TypeScript module:
 | | `src/tracking/oneEuroFilter.ts` | Adaptive jitter filter (math below) |
 | | `src/tracking/signingSpace.ts` | Torso-relative coordinates and zones (math below) |
 | | `src/tracking/features.ts` | Velocity, acceleration, tension, symmetry, facial markers |
-| Semantic | `src/semantic/signSpeakClient.ts` | Sign-Speak WebSocket and REST client |
-| | `src/semantic/semanticModulator.ts` | Recognised meaning → mood numbers (never text) |
-| | `src/semantic/apiKey.ts` | Bring-your-own-key storage |
+| Semantic | `src/semantic/signSpeakClient.ts` | Sign-Speak `/v1` real-time client (client secret → WebRTC → transcript events) |
+| | `src/semantic/phraseBuffer.ts` | Transcript segments → rolling phrase + "locked" events |
+| | `src/semantic/semanticModulator.ts` | Recognised meaning → mood numbers |
+| | `src/semantic/apiKey.ts` | Per-provider bring-your-own-key storage |
+| Art AI | `src/artai/promptBuilder.ts` | Phrase + element + style + mood → prompt (always "no text") |
+| | `src/artai/falEngine.ts` | fal.ai realtime image-to-image of the painting (queue fallback) |
+| | `src/artai/geminiEngine.ts` | Gemini image per phrase; optional Gemini text prompt enhancer |
+| | `src/artai/aiLayer.ts` | Canvas between paper and paint; crossfades generated images |
+| | `src/artai/mockEngine.ts` | Local stand-in for testing (`?mockart=1`) |
 | Render | `src/render/painter.ts` | Canvas layers, fade, particles, motifs |
 | | `src/render/brushes.ts` | Watercolor Wash, Impasto Oil, Ink Ribbon brushes |
 | | `src/render/palette.ts` | Style presets and the feature → colour model |
@@ -85,7 +96,7 @@ Each element also tints your regular brushstrokes, tints the background, and lea
    - **WIND**: both open hands raised, swaying side to side together.
    - **EARTH**: one hand rocks on the back of the other, flat hand. **GROUND** variant: both flat hands low, spreading apart.
 2. **Teach mode** (`src/elements/templates.ts`) is **recommended**. Signing differs between people and regions, so open **Signs** in the toolbar and press **Record** three times for each element, signing it your way. Recordings are matched with Dynamic Time Warping, take priority over the built-in rules, and stay in your browser's localStorage.
-3. **Sign-Speak** *(optional)*: with a key set, words such as "fire", "flame", "ocean", "ground" or "wind" summon the matching element (`src/elements/lexicon.ts`). The words are thrown away right after the lookup and never shown.
+3. **Sign-Speak** *(optional, recommended)*: with a key set, Sign-Speak's pretrained model recognises the signs, and words such as "fire", "flame", "ocean", "ground" or "wind" summon the matching element (`src/elements/lexicon.ts`). Sources 1 and 2 remain as an offline fallback; teach mode is under **Signs → Advanced**.
 
 **Testing without signing:** keys **1–4** (or ▶ in the Signs panel) summon fire, water, earth and wind. **Tuning:** the Debug overlay (**D**) shows each element's presence, its built-in detector score (it fires above 0.5) and its teach-mode DTW distance. The Sensitivity slider loosens or tightens both.
 
@@ -185,7 +196,7 @@ npm run preview    # serve dist/ at http://localhost:4173/SL2A/
 | Control | Action |
 |---|---|
 | **Clear** (or `C`) | Wipe the painting |
-| **Save PNG** | Download the painting (paper + paint, no UI) |
+| **Save PNG** | Download the painting (paper + AI layer + paint + effects, no UI) |
 | **Style** | Watercolor Wash · Impasto Oil · Ink Ribbon |
 | **Fade** | How long strokes persist: 3 s up to 180 s, or ∞ for never |
 | **Mirror** | Selfie view: your right hand paints on the right |
@@ -193,31 +204,56 @@ npm run preview    # serve dist/ at http://localhost:4173/SL2A/
 | **Debug** (or `D`) | Skeletons, torso axes, signing-zone boxes, palm-to-canvas crosshairs and live feature values |
 | **Signs** | Teach and tune the element signs; ▶ previews each effect |
 | **1–4** | Summon fire / water / earth / wind (testing) |
-| **API key** | Bring-your-own Sign-Speak key panel |
+| **CC** | Optional caption of what Sign-Speak recognised (off by default) |
+| **AI & keys** | Sign-Speak, fal.ai and Gemini keys; art engine, AI-layer opacity, cost cap, *Generate now* |
+| **Debug → Inject** | With Debug on, type a phrase to feed it through the pipeline as if it were signed |
 
 ---
 
-## Adding a Sign-Speak key safely (optional)
+## Keys (all optional, all bring-your-own)
 
-Without a key, the app runs in **Local-Only MediaPipe Mode**, which is fully functional.
+Without keys the app runs in **Local-Only MediaPipe Mode**, which is fully functional. Open **AI & keys** to add any of these. Each key is kept in `sessionStorage` (cleared when the tab closes), or in `localStorage` if you tick *Remember on this device*, and is sent **only to that provider's API**.
 
-**On the public site:** click **API key**, paste your Sign-Speak **public** key, and choose a model (`iris.5.glimpse` or `iris.5.glance`, or type any model ID under *custom…*). The key is kept in `sessionStorage`, which clears when the tab closes. It goes to `localStorage` only if you tick *Remember on this device*. It is sent only to `api.sign-speak.com`. Get keys at the [Sign-Speak developer portal](https://client.sign-speak.com).
+### 1. Sign-Speak: sign recognition
 
-**For local development only**, you can use an env file instead:
+- Create a **publishable key** (it starts with `s8k_pk_`) in the [Sign-Speak dashboard](https://sign-speak.com). Publishable keys are designed for browsers. Keys from Sign-Speak's older, unversioned API **do not work** with `/v1`; the panel tells you if your key looks like one.
+- Choose a model (`iris.5.glance` by default, `view` or `gaze` for higher accuracy). *Hands-free* uses Sign-Speak's Sign Activity Detection (a preview feature) to start and stop recognition automatically; if your account doesn't have it, the status says `beta_required`; untick it.
+- **How it works** (`src/semantic/signSpeakClient.ts`, per [docs.sign-speak.com/guides/realtime](https://docs.sign-speak.com/guides/realtime)):
+  1. `POST /v1/realtime/client_secrets` with your publishable key mints a one-session client secret.
+  2. A WebRTC call is opened with `POST /v1/realtime/calls`, sending a 640×480 copy of the camera video (no audio).
+  3. Transcript events arrive on the `sign-speak-events` data channel; final segments become the locked phrase.
+- The chip in the toolbar shows `connecting`, `queued`, `live` or the exact error (e.g. `HTTP 401 invalid_api_key`, `insufficient_credits`).
+
+### 2. Art AI: fal.ai or Gemini
+
+| Engine | What it does | Key |
+|---|---|---|
+| **fal.ai realtime** | Re-paints a 512 px snapshot of your painting ~2–3 times a second over a WebSocket (`fal-ai/fast-lcm-diffusion/image-to-image`, configurable in `ART` in `src/config.ts`). Your strokes steer composition and colour; what you sign steers the content. Falls back to one image per phrase if realtime is unavailable. | [fal.ai/dashboard/keys](https://fal.ai/dashboard/keys) |
+| **Gemini** | One new painting per locked phrase (a few seconds each) with `gemini-3.1-flash-image`, falling back to `gemini-2.5-flash-image`. | [Google AI Studio](https://aistudio.google.com/apikey) |
+
+*Enhance prompts with Gemini text* (needs a Gemini key) rewrites ASL gloss such as "ME LOVE OCEAN" into a vivid scene before it is painted. Prompts always end with "no text, no letters", so words are not painted into the image.
+
+**Costs:** both are paid per request. The *Max requests / min* slider is a hard cap (default 30). Set a spending limit on your fal key, and restrict your Gemini key to the Generative Language API and to your site's address in Google Cloud.
+
+> fal and Google recommend a server-side proxy for production keys. This app is a static site with no server, so keys are used straight from your browser, as you chose by pasting them. Use keys with low limits.
+
+### What is sent where
+
+| Destination | What | When |
+|---|---|---|
+| Sign-Speak | Camera **video** only (640×480, no audio) | Sign-Speak key set |
+| fal.ai / Google | A small JPEG of the **painting** (paper + strokes + effects, never the camera) and the text prompt | Art engine selected and key set |
+| Nowhere | Everything else: tracking, features and painting stay on your device | Always |
+
+### Local development env vars
 
 ```bash
 cp .env.example .env.local
 ```
 
-Then set `VITE_SIGN_SPEAK_API_KEY=...` in `.env.local`.
+Then set `VITE_SIGN_SPEAK_API_KEY`, `VITE_FAL_KEY` or `VITE_GEMINI_API_KEY` in `.env.local`.
 
-> ⚠️ Vite inlines every `VITE_*` variable into the public JavaScript bundle. Never put a secret key there. **Do not add the key as a GitHub Actions secret** for the Pages build either, because it would be published to every visitor. `.env`, `.env.local` and `dist/` are git-ignored.
-
-**What gets sent when a key is set:** video only (the audio track is dropped). By default it streams as 500 ms WebM slices over `wss://api.sign-speak.com/stream-recognize-sign`. The first frame is a JSON config: `api_key`, `model`, `single_recognition_mode: false`, `slr_continuous: true`, `slice_length`. If the socket can't be used, the app falls back to 3-second clips posted to `POST https://api.sign-speak.com/recognize-sign` with an `X-api-key` header, polling when the server answers 202.
-
-The results (`{ prediction: [{ prediction, confidence, finished }] }`) go straight into `SemanticModulator`. There, each word is hashed to a hue and checked against a small list of emotional words, and then thrown away. Nothing textual is stored, logged or drawn. Even the debug overlay shows only the derived numbers.
-
-> The wire protocol above follows the official [`@sign-speak/react-sdk`](https://www.npmjs.com/package/@sign-speak/react-sdk) source. Check model IDs and options against the [Sign-Speak docs](https://docs.sign-speak.com/) for your account; the model list is in `SIGN_SPEAK` in `src/config.ts`.
+> ⚠️ Vite inlines every `VITE_*` variable into the public JavaScript bundle. Use these only locally, and **never add keys as GitHub Actions secrets** for the Pages build: they would be published to every visitor. `.env`, `.env.local` and `dist/` are git-ignored.
 
 ---
 
@@ -250,7 +286,8 @@ You can also re-run the deploy by hand from **Actions → Deploy to GitHub Pages
 - React 19 + TypeScript + Vite 7
 - [`@mediapipe/tasks-vision`](https://www.npmjs.com/package/@mediapipe/tasks-vision) **1.4.0**, pinned exactly: HandLandmarker (2 hands × 21 points), PoseLandmarker (lite), and FaceLandmarker with blendshapes. It tries the GPU delegate first and falls back to CPU.
 - Plain HTML5 Canvas 2D, with no rendering library, so every brush is readable code.
+- [`@fal-ai/client`](https://www.npmjs.com/package/@fal-ai/client) 1.11.0 and [`@google/genai`](https://www.npmjs.com/package/@google/genai) 3.11.1, loaded on demand only when that engine is selected.
 
 ## Privacy
 
-Video frames are processed on your device. Nothing leaves the browser unless you add a Sign-Speak key yourself, and then only video goes to Sign-Speak.
+Video frames are processed on your device. Nothing leaves the browser unless you add keys yourself. Then only camera video goes to Sign-Speak, and only painting snapshots and text prompts go to the art AI you chose.
