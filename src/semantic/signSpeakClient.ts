@@ -42,7 +42,7 @@ export interface TranscriptUpdate {
   confidence: number | null;
 }
 
-/** Legacy-shaped result, still consumed by SemanticModulator and the element lexicon. */
+/** Legacy-shaped result, consumed by SemanticModulator. */
 export interface RecognitionPrediction {
   timestamp_start_sec: number | null;
   timestamp_end_sec: number | null;

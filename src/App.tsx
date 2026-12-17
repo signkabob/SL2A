@@ -1,9 +1,8 @@
 /**
  * App: owns the webcam, wires the three layers together, and runs the frame loop.
  *
- *   webcam ─► LandmarkTracker ─► FeatureExtractor ─┬─► Painter            (local, every frame)
- *        │                                         └─► ElementRecognizer ─► ElementDirector ─► ElementFx
- *        └──► SignSpeakClient ─► PhraseBuffer ─┬─► SemanticModulator (mood) + element words ─┘
+ *   webcam ─► LandmarkTracker ─► FeatureExtractor ─► Painter            (local, every frame)
+ *        └──► SignSpeakClient ─► PhraseBuffer ─┬─► SemanticModulator (mood) ─► Painter
  *             (cloud, optional)                └─► promptBuilder ─► art engine (fal / Gemini) ─► AiLayer
  *
  * The art engines receive snapshots of the painting (never the camera).
@@ -31,14 +30,8 @@ import { SignSpeakClient, toRecognitionResult, type SemanticStatus } from './sem
 import { FeatureExtractor } from './tracking/features';
 import { LandmarkTracker } from './tracking/landmarkTracker';
 import type { FrameFeatures } from './tracking/types';
-import { ElementDirector } from './elements/elementDirector';
-import { ElementRecognizer } from './elements/elementRecognizer';
-import { elementsFromRecognition } from './elements/lexicon';
-import { ELEMENT_IDS, type ElementDetection, type ElementId } from './elements/types';
-import { ElementFx } from './render/elements/elementFx';
 import { ControlBar } from './ui/ControlBar';
 import { SettingsPanel } from './ui/SettingsPanel';
-import { RecordOverlay, SignsPanel, type RecordState } from './ui/SignsPanel';
 
 const MOCK_ART = new URLSearchParams(window.location.search).has('mockart');
 const ENGINES: EngineId[] = ['off', 'fal', 'gemini', ...(MOCK_ART ? (['mock'] as EngineId[]) : [])];
@@ -55,7 +48,6 @@ export default function App() {
   const bgRef = useRef<HTMLCanvasElement>(null);
   const paintRef = useRef<HTMLCanvasElement>(null);
   const debugRef = useRef<HTMLCanvasElement>(null);
-  const fxRef = useRef<HTMLCanvasElement>(null);
   const aiRef = useRef<HTMLCanvasElement>(null);
 
   const painter = useRef<Painter | null>(null);
@@ -64,9 +56,6 @@ export default function App() {
   const modulator = useRef(new SemanticModulator());
   const stream = useRef<MediaStream | null>(null);
   const latest = useRef<FrameFeatures | null>(null);
-  const recognizer = useRef(new ElementRecognizer());
-  const director = useRef(new ElementDirector());
-  const elementFx = useRef<ElementFx | null>(null);
   const aiLayer = useRef<AiLayer | null>(null);
   const engineRef = useRef<ArtEngine | null>(null);
   const limiter = useRef(new RateLimiter(ART.defaultMaxPerMinute));
@@ -97,12 +86,6 @@ export default function App() {
   const [maxPerMin, setMaxPerMin] = useState(() => Number(loadPref('maxPerMin', String(ART.defaultMaxPerMinute))));
   const [enhance, setEnhance] = useState(() => loadPref<string>('enhance', '0') === '1');
   const [semStatus, setSemStatus] = useState<SemanticStatus>({ kind: 'off' });
-  const [signsOpen, setSignsOpen] = useState(false);
-  const [counts, setCounts] = useState(() => countTemplates(recognizer.current));
-  const [recState, setRecState] = useState<RecordState | null>(null);
-  const [flash, setFlash] = useState<ElementId | null>(null);
-  const [builtin, setBuiltin] = useState(true);
-  const [sensitivity, setSensitivity] = useState(1);
 
   // Mirror UI state into refs read by the frame loop.
   const debugOn = useRef(debug);
@@ -114,33 +97,22 @@ export default function App() {
   const settingsRef = useRef({ preset, enhance, geminiKey: keys.gemini.key, maxPerMin });
   settingsRef.current = { preset, enhance, geminiKey: keys.gemini.key, maxPerMin };
 
-  /** Single entry point for element detections from every source. */
-  const acceptDetection = useRef((d: ElementDetection) => {
-    if (director.current.detect(d, performance.now())) {
-      setFlash(d.element);
-      window.setTimeout(() => setFlash((f) => (f === d.element ? null : f)), 1500);
-    }
-  });
-
-  /** Prompt for the current phrase, active element, style and facial mood. */
-  const currentPrompt = useRef(() => {
-    const dir = director.current;
-    const el = dir.current && dir.presence[dir.current] > 0.2 ? dir.current : null;
-    return buildPrompt({
+  /** Prompt for the current phrase, style and facial mood. */
+  const currentPrompt = useRef(() =>
+    buildPrompt({
       phrase: phraseRef.current.text,
       scene: phraseRef.current.scene,
-      element: el,
       style: settingsRef.current.preset,
       mood: painter.current?.mood ?? { temperature: 0, contrast: 0, texture: 0 },
-    });
-  });
+    }),
+  );
 
-  /** One image for the current phrase (locked phrase, element summon or "Generate now"). */
+  /** One image for the current phrase (locked phrase or "Generate now"). */
   const generate = useRef(() => {
     const e = engineRef.current;
     const p = painter.current;
     if (!e || !p) return;
-    e.phrase(currentPrompt.current(), p.snapshot(ART.snapshotSize, fxRef.current ?? undefined));
+    e.phrase(currentPrompt.current(), p.snapshot(ART.snapshotSize));
   });
 
   const captionTimer = useRef(0);
@@ -154,13 +126,12 @@ export default function App() {
   if (!phrases.current) {
     phrases.current = new PhraseBuffer((phrase, _newText, result) => {
       modulator.current.ingest(result, performance.now());
-      elementsFromRecognition(result).forEach((d) => acceptDetection.current(d));
       showCaption.current(phrases.current);
       const ph = { text: phrase, scene: undefined as string | undefined, changedAt: performance.now() };
       phraseRef.current = ph;
       const { enhance: enh, geminiKey } = settingsRef.current;
       if (enh && geminiKey && engineRef.current) {
-        enhanceWithGemini(geminiKey, enhancerInstruction(phrase, director.current.current)).then((scene) => {
+        enhanceWithGemini(geminiKey, enhancerInstruction(phrase)).then((scene) => {
           if (phraseRef.current !== ph) return; // a newer phrase arrived meanwhile
           ph.scene = scene ?? undefined;
           generate.current();
@@ -175,14 +146,11 @@ export default function App() {
   useEffect(() => {
     const p = new Painter(bgRef.current!, paintRef.current!);
     painter.current = p;
-    const fx = new ElementFx(fxRef.current!);
-    elementFx.current = fx;
     const ai = new AiLayer(aiRef.current!);
     aiLayer.current = ai;
     const onResize = () => {
       const dpr = Math.min(window.devicePixelRatio || 1, PAINT.maxDevicePixelRatio);
       p.resize(window.innerWidth, window.innerHeight, dpr);
-      fx.resize(p.width, p.height);
       ai.resize(p.width, p.height);
       const d = debugRef.current!;
       d.width = Math.round(window.innerWidth * dpr);
@@ -200,10 +168,6 @@ export default function App() {
   useEffect(() => {
     if (painter.current) painter.current.decaySeconds = decay;
   }, [decay]);
-  useEffect(() => {
-    recognizer.current.builtinEnabled = builtin;
-    recognizer.current.sensitivity = sensitivity;
-  }, [builtin, sensitivity]);
   useEffect(() => {
     if (!debug) debugRef.current?.getContext('2d')?.clearRect(0, 0, debugRef.current.width, debugRef.current.height);
   }, [debug]);
@@ -232,8 +196,6 @@ export default function App() {
         if (raw) {
           fresh = extractor.current.update(raw, v.videoWidth / v.videoHeight);
           latest.current = fresh;
-          const det = recognizer.current.push(fresh);
-          if (det) acceptDetection.current(det);
           fps = fps * 0.9 + (1 / Math.max(fresh.dt, 1e-3)) * 0.1;
         }
       }
@@ -241,20 +203,10 @@ export default function App() {
       // 2. Semantic easing (no-op visually when inactive).
       modulator.current.update(dt, now);
 
-      // 3. Elements: presence easing (moving your hands "bends" and sustains it).
-      const dir = director.current;
-      dir.update(dt, now, latest.current?.energy ?? 0);
-
-      // 4. Paint (strokes tinted by the active element), then element effects.
-      p.tint = dir.tint();
+      // 3. Paint.
       p.frame(fresh, modulator.current.state, modulator.current.takeMotifs(), dt);
-      const fx = elementFx.current;
-      if (fx) {
-        fx.ambience(p.bgContext, dir.presence);
-        fx.frame(fresh, latest.current, dir.presence, dir.takeTriggers(), p.paintContext, mirrorOn.current, p.lightPaper, dt);
-      }
 
-      // 5. Art AI: crossfade, and stream the painting to a realtime engine.
+      // 4. Art AI: crossfade, and stream the painting to a realtime engine.
       aiLayer.current?.update(dt);
       const eng = engineRef.current;
       if (eng?.realtime) {
@@ -262,11 +214,11 @@ export default function App() {
         const moving = (latest.current?.energy ?? 0) > 0.05 || now - phraseRef.current.changedAt < 3000 || !aiLayer.current?.hasImage;
         if (moving && now - lastStream > interval) {
           lastStream = now;
-          eng.streamFrame(currentPrompt.current(), p.snapshot(ART.snapshotSize, fxRef.current ?? undefined));
+          eng.streamFrame(currentPrompt.current(), p.snapshot(ART.snapshotSize));
         }
       }
 
-      // 6. Debug overlay.
+      // 5. Debug overlay.
       if (debugOn.current && debugRef.current) {
         drawDebug(debugRef.current, latest.current, {
           fps,
@@ -277,12 +229,6 @@ export default function App() {
           mirror: mirrorOn.current,
           videoW: v?.videoWidth ?? 1280,
           videoH: v?.videoHeight ?? 720,
-          elements: {
-            presence: dir.presence,
-            heuristic: recognizer.current.heuristicScores,
-            taught: recognizer.current.templateDistances,
-            last: dir.lastDetection,
-          },
         });
       }
     };
@@ -387,46 +333,19 @@ export default function App() {
   // ---- Actions --------------------------------------------------------------
   const clearAll = useCallback(() => {
     painter.current?.clear();
-    elementFx.current?.clear();
-    director.current.clear();
     aiLayer.current?.clear();
     phrases.current.clear();
     phraseRef.current = { text: '', scene: undefined, changedAt: -Infinity };
     setCaptionText({ text: '', interim: '', fresh: false });
   }, []);
 
-  const preview = useCallback((el: ElementId) => {
-    const f = latest.current;
-    const h = f?.right ?? f?.left;
-    acceptDetection.current({ element: el, confidence: 1, source: 'manual', anchor: h ? { x: h.palm.x, y: h.palm.y } : null });
-  }, []);
-
-  /** Teach mode: 3-2-1 countdown, then capture one sample of the sign. */
-  const recordSign = useCallback((el: ElementId) => {
-    let n = 3;
-    setRecState({ element: el, phase: 'countdown', count: n });
-    const timer = window.setInterval(() => {
-      n--;
-      if (n > 0) {
-        setRecState({ element: el, phase: 'countdown', count: n });
-        return;
-      }
-      window.clearInterval(timer);
-      setRecState({ element: el, phase: 'recording', count: 0 });
-      recognizer.current.record(el, (ok) => {
-        setRecState(null);
-        setCounts(countTemplates(recognizer.current));
-        if (!ok) alert('No hands were seen during the recording. Make sure both hands are in view and try again.');
-      });
-    }, 800);
-  }, []);
   const save = useCallback(async () => {
     let blob: Blob | null | undefined;
     try {
-      blob = await painter.current?.exportPNG(fxRef.current ?? undefined, aiRef.current ? { canvas: aiRef.current, alpha: aiOpacity } : undefined);
+      blob = await painter.current?.exportPNG(aiRef.current ? { canvas: aiRef.current, alpha: aiOpacity } : undefined);
     } catch {
       // A cross-origin AI image without CORS headers taints the canvas: save without it.
-      blob = await painter.current?.exportPNG(fxRef.current ?? undefined);
+      blob = await painter.current?.exportPNG();
     }
     if (!blob) return;
     const url = URL.createObjectURL(blob);
@@ -444,9 +363,6 @@ export default function App() {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
       if (e.key === 'd' || e.key === 'D') setDebug((d) => !d);
       if (e.key === 'c' || e.key === 'C') clearAll();
-      // 1–4: preview fire / water / earth / wind without signing.
-      const idx = ['1', '2', '3', '4'].indexOf(e.key);
-      if (idx >= 0) preview(ELEMENT_IDS[idx]);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -464,7 +380,6 @@ export default function App() {
       />
       <canvas ref={aiRef} className="layer ai" style={{ opacity: aiOpacity }} />
       <canvas ref={paintRef} className="layer" />
-      <canvas ref={fxRef} className="layer fx" />
       <canvas ref={debugRef} className="layer debug" style={{ display: debug ? 'block' : 'none' }} />
 
       {phase.kind !== 'running' && (
@@ -504,15 +419,7 @@ export default function App() {
           onClear={clearAll}
           onSave={save}
           settingsOpen={settingsOpen}
-          onSettings={(v) => {
-            setSettingsOpen(v);
-            if (v) setSignsOpen(false);
-          }}
-          signsOpen={signsOpen}
-          onSigns={(v) => {
-            setSignsOpen(v);
-            if (v) setSettingsOpen(false);
-          }}
+          onSettings={setSettingsOpen}
           semanticStatus={semStatus}
           caption={caption}
           onCaption={setCaption}
@@ -520,25 +427,6 @@ export default function App() {
         />
       )}
 
-      {signsOpen && (
-        <SignsPanel
-          counts={counts}
-          recording={recState}
-          flash={flash}
-          builtin={builtin}
-          sensitivity={sensitivity}
-          onRecord={recordSign}
-          onClear={(el) => {
-            recognizer.current.templates.clear(el);
-            setCounts(countTemplates(recognizer.current));
-          }}
-          onPreview={preview}
-          onBuiltin={setBuiltin}
-          onSensitivity={setSensitivity}
-          onClose={() => setSignsOpen(false)}
-        />
-      )}
-      {recState && <RecordOverlay state={recState} />}
       {phase.kind === 'running' && caption && <Caption {...captionText} />}
       {phase.kind === 'running' && debug && (
         <form
@@ -604,10 +492,6 @@ export default function App() {
       )}
     </div>
   );
-}
-
-function countTemplates(r: ElementRecognizer): Record<ElementId, number> {
-  return { fire: r.templates.count('fire'), water: r.templates.count('water'), earth: r.templates.count('earth'), wind: r.templates.count('wind') };
 }
 
 function artChip(engine: EngineId, s: ArtStatus): { text: string; cls: string } | null {

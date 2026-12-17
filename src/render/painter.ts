@@ -21,7 +21,7 @@ import type { MotifEvent, SemanticState } from '../semantic/semanticModulator';
 import { signingSpaceToCanvas } from '../tracking/signingSpace';
 import type { FrameFeatures, HandFeatures, HandSide, Vec2 } from '../tracking/types';
 import { BRUSHES, type StrokeInput } from './brushes';
-import { computeMood, hsla, mixHue, STYLE_PRESETS, strokeColor, type ElementTint, type Mood, type StyleId, type StylePreset } from './palette';
+import { computeMood, hsla, mixHue, STYLE_PRESETS, strokeColor, type Mood, type StyleId, type StylePreset } from './palette';
 
 interface Particle {
   x: number;
@@ -64,8 +64,6 @@ export class Painter {
   public dpr = 1;
   /** Last mood, exposed for the debug overlay. */
   public mood: Mood = { temperature: 0, contrast: 0, texture: 0 };
-  /** Element colour pulled into strokes (set each frame by App). */
-  public tint: ElementTint = null;
 
   constructor(
     private bg: HTMLCanvasElement,
@@ -75,7 +73,7 @@ export class Painter {
     this.paintCtx = paint.getContext('2d', { willReadFrequently: false })!;
   }
 
-  /** Background context (element ambience is drawn onto it after frame()). */
+  /** Background context. */
   get bgContext() {
     return this.bgCtx;
   }
@@ -125,24 +123,24 @@ export class Painter {
   }
 
   /** Flatten bg + paint (+ optional live effects layer) into a PNG Blob. */
-  exportPNG(fx?: HTMLCanvasElement, ai?: { canvas: HTMLCanvasElement; alpha: number }): Promise<Blob | null> {
-    const out = this.composite(this.width, this.height, fx, ai);
+  exportPNG(ai?: { canvas: HTMLCanvasElement; alpha: number }): Promise<Blob | null> {
+    const out = this.composite(this.width, this.height, ai);
     return new Promise((res) => out.toBlob(res, 'image/png'));
   }
 
   /**
-   * Small JPEG of the painting (paper + paint + element effects, NEVER the webcam),
+   * Small JPEG of the painting (paper + paint, NEVER the webcam),
    * sent to the art AI. Keeps the canvas aspect ratio, longest side `maxSide`, sides
    * rounded to multiples of 8 as diffusion models expect.
    */
-  snapshot(maxSide: number, fx?: HTMLCanvasElement): string {
+  snapshot(maxSide: number): string {
     const s = maxSide / Math.max(this.width, this.height, 1);
     const w = Math.max(64, Math.round((this.width * s) / 8) * 8);
     const h = Math.max(64, Math.round((this.height * s) / 8) * 8);
-    return this.composite(w, h, fx).toDataURL('image/jpeg', 0.85);
+    return this.composite(w, h).toDataURL('image/jpeg', 0.85);
   }
 
-  private composite(w: number, h: number, fx?: HTMLCanvasElement, ai?: { canvas: HTMLCanvasElement; alpha: number }) {
+  private composite(w: number, h: number, ai?: { canvas: HTMLCanvasElement; alpha: number }) {
     const out = document.createElement('canvas');
     out.width = w;
     out.height = h;
@@ -154,7 +152,6 @@ export class Painter {
       ctx.globalAlpha = 1;
     }
     ctx.drawImage(this.paint, 0, 0, w, h);
-    if (fx) ctx.drawImage(fx, 0, 0, w, h);
     return out;
   }
 
@@ -297,7 +294,7 @@ export class Painter {
     const minDim = Math.min(this.width, this.height);
     // Width: faster signing = broader, more energetic strokes.
     const width = this.preset.baseWidth * minDim * (0.45 + 1.4 * Math.pow(speedN, 0.7));
-    const color = strokeColor(hand, this.preset, this.mood, sem, f.energy, this.tint);
+    const color = strokeColor(hand, this.preset, this.mood, sem, f.energy);
     const organic = 1 - hand.tension;
 
     const input: StrokeInput = {

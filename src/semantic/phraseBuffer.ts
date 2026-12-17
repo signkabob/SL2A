@@ -7,7 +7,7 @@
  *   - `text`/`interim`   the current phrase for captions and prompts
  *                        (last ~12 words or ~20 s of finals, then any live interim words)
  *   - `onLocked(phrase, newText)` once per newly-final segment, which drives the
- *                        art AI, mood motifs and element words
+ *                        art AI and mood motifs
  */
 
 import type { RecognitionResult, TranscriptSegment, TranscriptUpdate } from './signSpeakClient';

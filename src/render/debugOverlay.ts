@@ -15,7 +15,6 @@ import type { SemanticStatus } from '../semantic/signSpeakClient';
 import { fromSigningSpace, signingSpaceToCanvas } from '../tracking/signingSpace';
 import type { FrameFeatures, HandFeatures, Vec2 } from '../tracking/types';
 import type { Mood } from './palette';
-import type { ElementDetection, ElementId } from '../elements/types';
 
 export interface DebugInfo {
   fps: number;
@@ -26,12 +25,7 @@ export interface DebugInfo {
   mirror: boolean;
   videoW: number;
   videoH: number;
-  elements?: {
-    presence: Record<ElementId, number>;
-    heuristic: Record<ElementId, number>;
-    taught: Record<ElementId, number>;
-    last: ElementDetection | null;
-  };
+
 }
 
 const UPPER_BODY = new Set([0, 7, 8, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]);
@@ -190,14 +184,6 @@ function drawPanel(ctx: CanvasRenderingContext2D, f: FrameFeatures | null, info:
     `   hue ${info.semantic.hueShift.toFixed(0)}°  valence ${n(info.semantic.valence)}  arousal ${info.semantic.arousal.toFixed(2)}  wash ${info.semantic.wash.toFixed(2)}`,
   );
 
-  if (info.elements) {
-    const el = info.elements;
-    const ids: ElementId[] = ['fire', 'water', 'earth', 'wind'];
-    const d = (v: number) => (Number.isFinite(v) ? v.toFixed(3) : '  -  ');
-    lines.push('element   presence     built-in   taught-dtw');
-    for (const e of ids) lines.push(`  ${e.padEnd(6)} ${bar(el.presence[e])}  ${el.heuristic[e].toFixed(2)}       ${d(el.taught[e])}`);
-    if (el.last) lines.push(`  last: ${el.last.element} via ${el.last.source} (${el.last.confidence.toFixed(2)})`);
-  }
 
   const fs = 12 * dpr;
   ctx.font = `${fs}px ui-monospace, SFMono-Regular, Menlo, monospace`;

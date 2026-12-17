@@ -118,28 +118,3 @@ export const ART = {
   /** Crossfade time between AI images, ms. */
   crossfadeMs: { realtime: 250, single: 1500 },
 };
-
-/** Element-sign recognition & element effects (see src/elements/). */
-export const ELEMENTS = {
-  /** Built-in detector score (0..1) needed to fire. Lower = more sensitive. */
-  heuristicThreshold: 0.5,
-  /** Consecutive frames above threshold before firing (debounce). */
-  heuristicFrames: 4,
-  /** Sliding window the built-in detectors look at, ms. */
-  windowMs: 1300,
-  /** Teach mode: recording length and resampled template length. */
-  recordMs: 2500,
-  templateFrames: 24,
-  /** Default DTW acceptance distance (mean weighted |Δ| per feature). */
-  templateThreshold: 0.16,
-  /** Ignore a repeat of the same element within this time, ms. */
-  sameElementCooldownMs: 2000,
-  /** Ignore any new element within this time of the last detection, ms. */
-  anyElementCooldownMs: 900,
-  /** Element stays at full strength this long after its sign, s. */
-  holdSeconds: 5,
-  /** …then fades with this time constant, s (keeps going while you "bend" it). */
-  fadeSeconds: 8,
-  /** Bending can keep an element alive at most this long after the sign, s. */
-  maxSustainSeconds: 30,
-};

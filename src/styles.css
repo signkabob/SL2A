@@ -13,7 +13,7 @@ html, body, #root { margin: 0; height: 100%; overflow: hidden; background: #111;
 .app { position: fixed; inset: 0; }
 .layer { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .ghost { object-fit: cover; pointer-events: none; transition: opacity 0.3s; }
-.debug, .fx { pointer-events: none; }
+.debug { pointer-events: none; }
 
 /* Intro / loading card */
 .intro {
@@ -81,32 +81,7 @@ select option { background: #1c1a24; }
 
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
-/* Element signs panel */
-.signs { width: min(440px, calc(100% - 32px)); max-height: calc(100% - 150px); overflow: auto; }
-.element-list { list-style: none; padding: 0; margin: 10px 0; display: flex; flex-direction: column; gap: 6px; }
-.element-list li {
-  display: grid; grid-template-columns: 30px 1fr auto auto auto auto; gap: 6px; align-items: center;
-  padding: 8px; border-radius: 10px; border: 1px solid var(--border); transition: box-shadow 0.3s, border-color 0.3s;
-}
-.element-list li.flash { border-color: #ffcc66; box-shadow: 0 0 18px rgba(255, 190, 80, 0.55); }
-.element-list .glyph { font-size: 22px; text-align: center; }
-.el-text { display: flex; flex-direction: column; font-size: 13px; }
-.el-text small { color: var(--muted); font-size: 11px; line-height: 1.3; }
-.el-count { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.element-list button { padding: 5px 8px; font-size: 12px; }
 .field input[type='range'] { accent-color: var(--accent); width: 160px; }
-
-/* Teach-mode recording overlay */
-.record-overlay { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; }
-.record-ring {
-  width: 220px; height: 220px; border-radius: 50%; display: flex; flex-direction: column; align-items: center; justify-content: center;
-  background: rgba(10, 8, 16, 0.55); border: 4px solid rgba(255, 255, 255, 0.5); backdrop-filter: blur(4px);
-}
-.record-ring.recording { border-color: #ff4d6d; animation: rec 0.9s ease-in-out infinite; }
-.record-ring .glyph { font-size: 40px; }
-.record-ring .big { font-size: 44px; font-weight: 700; }
-.record-ring.recording .big { font-size: 26px; }
-@keyframes rec { 50% { box-shadow: 0 0 0 18px rgba(255, 77, 109, 0.15); } }
 
 /* AI & keys panel */
 .settings.wide { width: min(420px, calc(100% - 32px)); max-height: calc(100% - 150px); overflow: auto; }
