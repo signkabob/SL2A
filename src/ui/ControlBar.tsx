@@ -1,0 +1,91 @@
+import { PAINT } from '../config';
+import { STYLE_PRESETS, type StyleId } from '../render/palette';
+import type { SemanticStatus } from '../semantic/signSpeakClient';
+
+export interface ControlBarProps {
+  preset: StyleId;
+  onPreset: (id: StyleId) => void;
+  mirror: boolean;
+  onMirror: (v: boolean) => void;
+  ghost: boolean;
+  onGhost: (v: boolean) => void;
+  debug: boolean;
+  onDebug: (v: boolean) => void;
+  decay: number; // seconds, Infinity = never
+  onDecay: (v: number) => void;
+  onClear: () => void;
+  onSave: () => void;
+  settingsOpen: boolean;
+  onSettings: (v: boolean) => void;
+  semanticStatus: SemanticStatus;
+}
+
+/** Slider position <-> decay seconds. The last step means "never fade". */
+const STEPS = 60;
+const toSeconds = (step: number) => (step >= STEPS ? Infinity : Math.round(3 + (step / STEPS) ** 2 * (PAINT.maxDecaySeconds - 3)));
+const toStep = (sec: number) => (!Number.isFinite(sec) ? STEPS : Math.round(Math.sqrt((sec - 3) / (PAINT.maxDecaySeconds - 3)) * STEPS));
+
+function modeLabel(s: SemanticStatus): { text: string; cls: string } {
+  switch (s.kind) {
+    case 'off':
+      return { text: 'Local-only', cls: 'chip' };
+    case 'connecting':
+      return { text: 'Semantic: connecting', cls: 'chip chip-wait' };
+    case 'streaming':
+      return { text: 'Semantic: live', cls: 'chip chip-live' };
+    case 'rest':
+      return { text: 'Semantic: clips', cls: 'chip chip-live' };
+    case 'error':
+      return { text: 'Local-only (semantic error)', cls: 'chip chip-err' };
+  }
+}
+
+export function ControlBar(p: ControlBarProps) {
+  const mode = modeLabel(p.semanticStatus);
+  return (
+    <div className="control-bar" role="toolbar" aria-label="Painting controls">
+      <button onClick={p.onClear} title="Clear canvas (C)">Clear</button>
+      <button onClick={p.onSave} title="Save painting as PNG">Save PNG</button>
+
+      <label className="select">
+        <span className="sr-only">Art style</span>
+        <select value={p.preset} onChange={(e) => p.onPreset(e.target.value as StyleId)} aria-label="Art style preset">
+          {Object.values(STYLE_PRESETS).map((s) => (
+            <option key={s.id} value={s.id}>
+              {s.name}
+            </option>
+          ))}
+        </select>
+      </label>
+
+      <label className="fade" title="How long strokes take to fade">
+        <span>Fade</span>
+        <input
+          type="range"
+          min={0}
+          max={STEPS}
+          value={toStep(p.decay)}
+          onChange={(e) => p.onDecay(toSeconds(Number(e.target.value)))}
+          aria-label="Fade window"
+        />
+        <span className="fade-val">{Number.isFinite(p.decay) ? `${p.decay}s` : '∞'}</span>
+      </label>
+
+      <button className={p.mirror ? 'on' : ''} aria-pressed={p.mirror} onClick={() => p.onMirror(!p.mirror)} title="Mirror (selfie view)">
+        Mirror
+      </button>
+      <button className={p.ghost ? 'on' : ''} aria-pressed={p.ghost} onClick={() => p.onGhost(!p.ghost)} title="Show a faint webcam ghost">
+        Ghost
+      </button>
+      <button className={p.debug ? 'on' : ''} aria-pressed={p.debug} onClick={() => p.onDebug(!p.debug)} title="Developer overlay (D)">
+        Debug
+      </button>
+
+      <span className="spacer" />
+      <span className={mode.cls}>{mode.text}</span>
+      <button className={p.settingsOpen ? 'on' : ''} aria-expanded={p.settingsOpen} onClick={() => p.onSettings(!p.settingsOpen)}>
+        API key
+      </button>
+    </div>
+  );
+}

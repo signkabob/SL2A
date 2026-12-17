@@ -1,0 +1,18 @@
+# Dependencies & build output
+node_modules/
+dist/
+*.tsbuildinfo
+
+# MediaPipe WASM is copied from node_modules at install/build time (see scripts/)
+public/mediapipe-wasm/
+
+# Secrets: NEVER commit real keys
+.env
+.env.local
+.env.*.local
+
+# Editor / OS noise
+.DS_Store
+.vscode/
+.idea/
+*.log
