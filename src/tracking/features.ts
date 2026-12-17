@@ -56,9 +56,10 @@ function angleBetween(a: Vec3, b: Vec3): number {
  *   tension = 0.8 · mean(curl_f) + 0.2 · curl_thumb      (0 open … 1 fist)
  *
  *   spread = mean angle between adjacent finger directions (mcp→tip) / 0.4 rad
+ *   fingers[i] = 1 − curl_i   (per-finger extension, used for handshapes like "W")
  */
-export function handShape(world: Vec3[]): { tension: number; spread: number } {
-  if (world.length < 21) return { tension: 0, spread: 0 };
+export function handShape(world: Vec3[]): { tension: number; spread: number; fingers: number[] } {
+  if (world.length < 21) return { tension: 0, spread: 0, fingers: [0.5, 0.5, 0.5, 0.5, 0.5] };
   const wrist = world[0];
   const curls = FINGERS.map(([tip, mcp]) => {
     const ratio = dist3(world[tip], wrist) / (dist3(world[mcp], wrist) || 1e-6);
@@ -72,7 +73,9 @@ export function handShape(world: Vec3[]): { tension: number; spread: number } {
   let ang = 0;
   for (let i = 0; i < dirs.length - 1; i++) ang += angleBetween(dirs[i], dirs[i + 1]);
   const spread = clamp01(ang / (dirs.length - 1) / 0.4);
-  return { tension: clamp01(tension), spread };
+  // Extension = 1 − curl, ordered thumb, index, middle, ring, pinky.
+  const fingers = [1 - thumbCurl, ...curls.map((c) => 1 - c)];
+  return { tension: clamp01(tension), spread, fingers };
 }
 
 /**
@@ -107,6 +110,9 @@ interface HandState {
   velFilter: OneEuroVectorFilter;
   accFilter: OneEuroFilter;
   shapeFilter: OneEuroVectorFilter;
+  fingerFilter: OneEuroVectorFilter;
+  prevTipRel: Vec3[] | null;
+  wiggle: number;
   lastSeen: number;
   prevPalm: Vec3 | null;
   prevVel: Vec2 | null;
@@ -118,6 +124,9 @@ const newHandState = (): HandState => ({
   velFilter: new OneEuroVectorFilter(2, FILTERS.velocity),
   accFilter: new OneEuroFilter(FILTERS.velocity),
   shapeFilter: new OneEuroVectorFilter(2, FILTERS.face),
+  fingerFilter: new OneEuroVectorFilter(5, FILTERS.face),
+  prevTipRel: null,
+  wiggle: 0,
   lastSeen: -Infinity,
   prevPalm: null,
   prevVel: null,
@@ -130,7 +139,7 @@ export class FeatureExtractor {
   private faceFilter = new OneEuroVectorFilter(4, FILTERS.face);
   private torso: TorsoFrame | null = null;
   private torsoSeen = -Infinity;
-  private face: FaceFeatures = { present: false, browRaise: 0, browFurrow: 0, mouthOpen: 0, headTilt: 0, outline: [] };
+  private face: FaceFeatures = { present: false, browRaise: 0, browFurrow: 0, mouthOpen: 0, headTilt: 0, outline: [], mouth: null };
   private prevT = 0;
 
   update(raw: RawFrame, aspect: number): FrameFeatures {
@@ -170,7 +179,7 @@ export class FeatureExtractor {
     }
 
     // 4. Face / non-manual markers.
-    this.updateFace(raw, aspect, t);
+    this.updateFace(raw, aspect, t, torso);
 
     const speed = (out.left?.speed ?? 0) + (out.right?.speed ?? 0);
     return {
@@ -227,6 +236,9 @@ export class FeatureExtractor {
     st.velFilter.reset();
     st.accFilter.reset();
     st.shapeFilter.reset();
+    st.fingerFilter.reset();
+    st.prevTipRel = null;
+    st.wiggle = 0;
     st.prevPalm = null;
     st.prevVel = null;
   }
@@ -265,14 +277,25 @@ export class FeatureExtractor {
         acceleration = st.accFilter.filter(a, t);
       }
     }
-    st.prevPalm = palm;
-    st.prevVel = velocity;
-    st.prevT = t;
-
     // Handshape from world landmarks (metres). Fallback: aspect-corrected image space.
     const world: Vec3[] = det.worldLandmarks.length === 21 ? det.worldLandmarks : image.map((p) => ({ x: p.x * aspect, y: p.y, z: p.z }));
     const shape = handShape(world);
     const [tension, spread] = st.shapeFilter.filter([shape.tension, shape.spread], t);
+    const fingers = st.fingerFilter.filter(shape.fingers, t).map(clamp01);
+
+    // WIGGLE: mean speed (m/s) of the four fingertips relative to the wrist,
+    // exponentially smoothed (τ = 0.25 s), then mapped 0.06..0.36 m/s -> 0..1.
+    const tipRel = [8, 12, 16, 20].map((i) => sub3(world[i], world[0]));
+    if (st.prevTipRel) {
+      const dt = Math.max((t - st.prevT) / 1000, 1e-3);
+      const raw = tipRel.reduce((acc, p, i) => acc + dist3(p, st.prevTipRel![i]), 0) / tipRel.length / dt;
+      st.wiggle += (Math.min(raw, 2) - st.wiggle) * (1 - Math.exp(-dt / 0.25));
+    }
+    st.prevTipRel = tipRel;
+
+    st.prevPalm = palm;
+    st.prevVel = velocity;
+    st.prevT = t;
 
     return {
       side,
@@ -285,6 +308,8 @@ export class FeatureExtractor {
       acceleration,
       tension: clamp01(tension),
       spread: clamp01(spread),
+      fingers,
+      wiggle: clamp01((st.wiggle - 0.06) / 0.3),
     };
   }
 
@@ -296,12 +321,12 @@ export class FeatureExtractor {
    *   headTilt   = −atan2(Δy, Δx) of the outer-eye-corner line (aspect-corrected),
    *                so + means tilted toward the signer's right shoulder.
    */
-  private updateFace(raw: RawFrame, aspect: number, t: number) {
+  private updateFace(raw: RawFrame, aspect: number, t: number, torso: TorsoFrame) {
     if (raw.face === undefined) return; // face model skipped this frame: hold values
     if (raw.face === null) {
       // No face: relax toward neutral.
       const f = this.faceFilter.filter([0, 0, 0, 0], t);
-      this.face = { present: false, browRaise: f[0], browFurrow: f[1], mouthOpen: f[2], headTilt: f[3], outline: [] };
+      this.face = { present: false, browRaise: f[0], browFurrow: f[1], mouthOpen: f[2], headTilt: f[3], outline: [], mouth: null };
       return;
     }
     const b = raw.face.blendshapes;
@@ -322,6 +347,12 @@ export class FeatureExtractor {
       mouthOpen: clamp01(f[2]),
       headTilt: f[3],
       outline: lm.map((p) => ({ x: p.x, y: p.y })),
+      // Mouth centre = midpoint of inner lips (mesh 13 upper, 14 lower), in signing space.
+      mouth: toSigningSpace(
+        { x: (lm[13].x + lm[14].x) / 2, y: (lm[13].y + lm[14].y) / 2, z: (lm[13].z + lm[14].z) / 2 },
+        torso,
+        aspect,
+      ),
     };
   }
 }

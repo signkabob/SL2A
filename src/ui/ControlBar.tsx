@@ -17,6 +17,8 @@ export interface ControlBarProps {
   onSave: () => void;
   settingsOpen: boolean;
   onSettings: (v: boolean) => void;
+  signsOpen: boolean;
+  onSigns: (v: boolean) => void;
   semanticStatus: SemanticStatus;
 }
 
@@ -79,6 +81,10 @@ export function ControlBar(p: ControlBarProps) {
       </button>
       <button className={p.debug ? 'on' : ''} aria-pressed={p.debug} onClick={() => p.onDebug(!p.debug)} title="Developer overlay (D)">
         Debug
+      </button>
+
+      <button className={p.signsOpen ? 'on' : ''} aria-expanded={p.signsOpen} onClick={() => p.onSigns(!p.signsOpen)} title="Teach & tune the element signs">
+        Signs
       </button>
 
       <span className="spacer" />

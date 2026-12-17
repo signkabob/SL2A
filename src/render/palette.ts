@@ -107,7 +107,17 @@ export function computeMood(face: FaceFeatures, sem: SemanticState): Mood {
   return { temperature, contrast, texture };
 }
 
-export function strokeColor(hand: HandFeatures, preset: StylePreset, mood: Mood, sem: SemanticState, energy: number): HSL {
+/** Optional element colour pulled into every stroke while an element is active. */
+export type ElementTint = { h: number; s: number; l: number; w: number } | null;
+
+export function strokeColor(
+  hand: HandFeatures,
+  preset: StylePreset,
+  mood: Mood,
+  sem: SemanticState,
+  energy: number,
+  tint: ElementTint = null,
+): HSL {
   let h = preset.hues[hand.side];
   let s = preset.saturation;
   let l = preset.lightness;
@@ -140,5 +150,13 @@ export function strokeColor(hand: HandFeatures, preset: StylePreset, mood: Mood,
   l += away * mood.contrast * 15;
 
   s += energy * 20;
+
+  // Active element (fire/water/earth/wind) pulls the whole palette toward it.
+  if (tint) {
+    const k = Math.min(0.85, tint.w);
+    h = mixHue(h, tint.h, k);
+    s += (tint.s - s) * k;
+    l += (tint.l - l) * k * 0.7;
+  }
   return { h, s, l };
 }

@@ -39,7 +39,12 @@ Each layer is a separate, readable TypeScript module:
 | | `src/render/brushes.ts` | Watercolor Wash, Impasto Oil, Ink Ribbon brushes |
 | | `src/render/palette.ts` | Style presets and the feature → colour model |
 | | `src/render/debugOverlay.ts` | Skeletons, zone boxes and raw values for tuning |
-| UI | `src/App.tsx`, `src/ui/*` | Webcam, frame loop, controls, settings panel |
+| Elements | `src/elements/heuristics.ts` | Built-in FIRE / WATER / EARTH / WIND detectors |
+| | `src/elements/templates.ts` | Teach mode: DTW matching of your own recordings |
+| | `src/elements/elementRecognizer.ts` | Combines sources, debounces detections |
+| | `src/elements/elementDirector.ts` | Detections → smooth per-element presence and summon triggers |
+| | `src/render/elements/*.ts` | Fire, water, earth and wind effect layers |
+| UI | `src/App.tsx`, `src/ui/*` | Webcam, frame loop, controls, settings and Signs panels |
 
 ### How features become paint
 
@@ -56,6 +61,33 @@ Each layer is a separate, readable TypeScript module:
 | Head tilt | Face mesh eye line | **Lighting contrast**: lightness pushed away from the paper, deeper vignette |
 | Mouth openness | `jawOpen` blendshape | **Texture intensity**: grain, bristle noise, splatter |
 | Sign-Speak meaning *(optional)* | Cloud stream | Slow palette hue drift, warm/cool valence, ambient background wash, and a bloom-ring motif when a phrase becomes final/locked |
+
+---
+
+## Element signs: Fire, Water, Earth, Wind
+
+Four signs summon an **element** into the painting. Once it's there, your hands **bend** it:
+
+| Sign | What appears | How your hands bend it |
+|---|---|---|
+| **FIRE** | A wall of flickering flame along the bottom; fire pours off your palms and fingertips | Faster movement makes fiercer flames; open hands throw fire from every fingertip; lowering a hand pulls the flames up toward it |
+| **WATER** | The sea rises; each hand drags a flowing water tendril | Raising a hand pulls a swell up beneath it; fast moves shed droplets that splash into ripples |
+| **EARTH / GROUND** | Layered ground strata rise from the bottom; the ground shakes | A sharp upward lift raises a rock pillar; a fast closed-fist punch hurls a boulder that shatters on landing |
+| **WIND** | Visible air currents and tumbling leaves | Each hand is the eye of a vortex; circling sets the spin, and the gust follows your movement |
+
+Each element also tints your regular brushstrokes, tints the background, and leaves marks on the painting: scorch trails, water washes, earth stipple, airy streaks. An element stays at full strength for 5 seconds after its sign. It keeps going for as long as you keep bending it (up to 30 seconds), then fades. Signing a new element crossfades to it. You can tune all of these timings under `ELEMENTS` in `src/config.ts`.
+
+### How the signs are recognised (three sources)
+
+1. **Built-in detectors** (`src/elements/heuristics.ts`) need no setup. They score the last ~1.3 s of tracked frames against common citation forms of each sign:
+   - **FIRE**: both open hands low in front of the body, fingers fluttering as the hands rise.
+   - **WATER**: "W" handshape (index, middle and ring fingers up), index finger tapping at the mouth or chin.
+   - **WIND**: both open hands raised, swaying side to side together.
+   - **EARTH**: one hand rocks on the back of the other, flat hand. **GROUND** variant: both flat hands low, spreading apart.
+2. **Teach mode** (`src/elements/templates.ts`) is **recommended**. Signing differs between people and regions, so open **Signs** in the toolbar and press **Record** three times for each element, signing it your way. Recordings are matched with Dynamic Time Warping, take priority over the built-in rules, and stay in your browser's localStorage.
+3. **Sign-Speak** *(optional)*: with a key set, words such as "fire", "flame", "ocean", "ground" or "wind" summon the matching element (`src/elements/lexicon.ts`). The words are thrown away right after the lookup and never shown.
+
+**Testing without signing:** keys **1–4** (or ▶ in the Signs panel) summon fire, water, earth and wind. **Tuning:** the Debug overlay (**D**) shows each element's presence, its built-in detector score (it fires above 0.5) and its teach-mode DTW distance. The Sensitivity slider loosens or tightens both.
 
 ---
 
@@ -159,6 +191,8 @@ npm run preview    # serve dist/ at http://localhost:4173/SL2A/
 | **Mirror** | Selfie view: your right hand paints on the right |
 | **Ghost** | Show a faint webcam image behind the paint |
 | **Debug** (or `D`) | Skeletons, torso axes, signing-zone boxes, palm-to-canvas crosshairs and live feature values |
+| **Signs** | Teach and tune the element signs; ▶ previews each effect |
+| **1–4** | Summon fire / water / earth / wind (testing) |
 | **API key** | Bring-your-own Sign-Speak key panel |
 
 ---

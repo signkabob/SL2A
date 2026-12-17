@@ -21,7 +21,7 @@ import type { MotifEvent, SemanticState } from '../semantic/semanticModulator';
 import { signingSpaceToCanvas } from '../tracking/signingSpace';
 import type { FrameFeatures, HandFeatures, HandSide, Vec2 } from '../tracking/types';
 import { BRUSHES, type StrokeInput } from './brushes';
-import { computeMood, hsla, mixHue, STYLE_PRESETS, strokeColor, type Mood, type StyleId, type StylePreset } from './palette';
+import { computeMood, hsla, mixHue, STYLE_PRESETS, strokeColor, type ElementTint, type Mood, type StyleId, type StylePreset } from './palette';
 
 interface Particle {
   x: number;
@@ -64,6 +64,8 @@ export class Painter {
   public dpr = 1;
   /** Last mood, exposed for the debug overlay. */
   public mood: Mood = { temperature: 0, contrast: 0, texture: 0 };
+  /** Element colour pulled into strokes (set each frame by App). */
+  public tint: ElementTint = null;
 
   constructor(
     private bg: HTMLCanvasElement,
@@ -71,6 +73,17 @@ export class Painter {
   ) {
     this.bgCtx = bg.getContext('2d')!;
     this.paintCtx = paint.getContext('2d', { willReadFrequently: false })!;
+  }
+
+  /** Background context (element ambience is drawn onto it after frame()). */
+  get bgContext() {
+    return this.bgCtx;
+  }
+  get paintContext() {
+    return this.paintCtx;
+  }
+  get lightPaper() {
+    return this.preset.paperLightness > 50;
   }
 
   get width() {
@@ -111,21 +124,22 @@ export class Painter {
     this.trails = { left: null, right: null };
   }
 
-  /** Flatten bg + paint into a PNG Blob. */
-  exportPNG(): Promise<Blob | null> {
+  /** Flatten bg + paint (+ optional live effects layer) into a PNG Blob. */
+  exportPNG(fx?: HTMLCanvasElement): Promise<Blob | null> {
     const out = document.createElement('canvas');
     out.width = this.width;
     out.height = this.height;
     const ctx = out.getContext('2d')!;
     ctx.drawImage(this.bg, 0, 0);
     ctx.drawImage(this.paint, 0, 0);
+    if (fx) ctx.drawImage(fx, 0, 0);
     return new Promise((res) => out.toBlob(res, 'image/png'));
   }
 
   /** One animation frame. `f` is null while tracking is not running. */
   frame(f: FrameFeatures | null, sem: SemanticState, motifs: MotifEvent[], dt: number) {
     this.time += dt;
-    const face = f?.face ?? { present: false, browRaise: 0, browFurrow: 0, mouthOpen: 0, headTilt: 0, outline: [] };
+    const face = f?.face ?? { present: false, browRaise: 0, browFurrow: 0, mouthOpen: 0, headTilt: 0, outline: [], mouth: null };
     this.mood = computeMood(face, sem);
 
     this.drawBackground(sem);
@@ -261,7 +275,7 @@ export class Painter {
     const minDim = Math.min(this.width, this.height);
     // Width: faster signing = broader, more energetic strokes.
     const width = this.preset.baseWidth * minDim * (0.45 + 1.4 * Math.pow(speedN, 0.7));
-    const color = strokeColor(hand, this.preset, this.mood, sem, f.energy);
+    const color = strokeColor(hand, this.preset, this.mood, sem, f.energy, this.tint);
     const organic = 1 - hand.tension;
 
     const input: StrokeInput = {

@@ -47,6 +47,10 @@ export interface HandFeatures {
   tension: number;
   /** 0 = fingers together, 1 = fingers splayed. */
   spread: number;
+  /** Per-finger extension, thumb..pinky: 0 = curled, 1 = straight. */
+  fingers: number[];
+  /** 0..1 finger flutter (fingertips moving relative to the wrist), e.g. FIRE. */
+  wiggle: number;
 }
 
 export interface FaceFeatures {
@@ -61,6 +65,8 @@ export interface FaceFeatures {
   headTilt: number;
   /** Smoothed face landmarks for the debug overlay (subset, image coords). */
   outline: Vec2[];
+  /** Mouth centre in signing space (for chin/mouth-located signs like WATER). */
+  mouth: Vec3 | null;
 }
 
 export interface FrameFeatures {
