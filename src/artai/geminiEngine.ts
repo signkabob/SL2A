@@ -28,7 +28,7 @@ export class GeminiEngine implements ArtEngine {
   readonly realtime = false;
   private busy = false;
   private lastAt = -Infinity;
-  private pending: { prompt: string; image: string } | null = null;
+  private pending: { prompt: string; image: string; tag?: number } | null = null;
   private modelIdx = 0;
   private closed = false;
   private timer: number | null = null;
@@ -45,8 +45,8 @@ export class GeminiEngine implements ArtEngine {
     /* not a realtime engine */
   }
 
-  phrase(prompt: string, image: string): void {
-    this.pending = { prompt, image };
+  phrase(prompt: string, image: string, tag?: number): void {
+    this.pending = { prompt, image, tag };
     this.pump();
   }
 
@@ -70,7 +70,7 @@ export class GeminiEngine implements ArtEngine {
     this.generate(req.prompt, req.image)
       .then((url) => {
         // Still shown if the session ended meanwhile: it has already been paid for.
-        if (url) this.cb.onImage(url, false);
+        if (url) this.cb.onImage(url, false, req.tag);
         this.cb.onStatus({ kind: 'ready', note: ART.gemini.imageModels[this.modelIdx] });
       })
       .catch((err) => this.cb.onStatus({ kind: 'error', message: errorText(err) }))
@@ -118,7 +118,7 @@ export class GeminiEngine implements ArtEngine {
   }
 
   /** Final painting: replaces anything queued, waits for a running request, skips the min interval. */
-  async final(prompt: string, image: string): Promise<void> {
+  async final(prompt: string, image: string, tag?: number): Promise<void> {
     this.pending = null;
     if (this.timer !== null) window.clearTimeout(this.timer);
     this.timer = null;
@@ -131,7 +131,7 @@ export class GeminiEngine implements ArtEngine {
     this.cb.onStatus({ kind: 'working' });
     try {
       const url = await this.generate(prompt, image);
-      if (url) this.cb.onImage(url, false);
+      if (url) this.cb.onImage(url, false, tag);
       this.cb.onStatus({ kind: 'ready', note: 'final painting' });
     } catch (err) {
       this.cb.onStatus({ kind: 'error', message: errorText(err) });

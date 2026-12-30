@@ -110,7 +110,7 @@ export function ControlBar(p: ControlBarProps) {
         Debug
       </button>
 
-      <button className={p.caption ? 'on' : ''} aria-pressed={p.caption} onClick={() => p.onCaption(!p.caption)} title="Show what was recognised as a caption">
+      <button className={p.caption ? 'on' : ''} aria-pressed={p.caption} onClick={() => p.onCaption(!p.caption)} title="Caption: each recognised sentence, shown when the art changes to its scene">
         CC
       </button>
 

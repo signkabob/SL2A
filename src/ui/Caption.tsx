@@ -1,10 +1,12 @@
-/** Optional lower-third caption of what Sign-Speak recognised (off by default). */
-export function Caption({ text, interim, fresh }: { text: string; interim: string; fresh: boolean }) {
-  if (!text && !interim) return null;
+/**
+ * Lower-third caption of what Sign-Speak recognised: one sentence at a time,
+ * shown when the art changes to that sentence's scene (not on every frame).
+ */
+export function Caption({ text, fresh }: { text: string; fresh: boolean }) {
+  if (!text) return null;
   return (
     <div className={`caption ${fresh ? 'fresh' : 'stale'}`} aria-live="polite">
       {text}
-      {interim && <span className="interim"> {interim}</span>}
     </div>
   );
 }

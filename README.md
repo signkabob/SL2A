@@ -7,7 +7,7 @@ With two optional keys it goes further, and needs **no training**:
 1. **Sign-Speak** (pretrained sign recognition) reads what you sign.
 2. An **art AI** (**fal.ai** realtime or **Google Gemini**) turns that phrase, plus your strokes and your facial mood, into a painting behind your live brushwork. Sign "fire on the mountain" and that is what gets painted.
 
-Recognised words are used as the art prompt. They appear on screen only if you turn on the **CC** caption toggle (off by default).
+Recognised words are used as the art prompt. With the **CC** caption toggle (on by default) they also appear on screen, one sentence at a time, each one when the art changes to its scene.
 
 Live site (once deployed): `https://<your-user>.github.io/SL2A/`
 
@@ -192,7 +192,7 @@ npm run preview    # serve dist/ at http://localhost:4173/SL2A/
 | **Mirror** | Selfie view: your right hand paints on the right |
 | **Ghost** | Show a faint webcam image behind the paint |
 | **Debug** (or `D`) | Skeletons, torso axes, signing-zone boxes, palm-to-canvas crosshairs and live feature values |
-| **CC** | Optional caption of what Sign-Speak recognised (off by default) |
+| **CC** | Caption of what Sign-Speak recognised (on by default; remembered). One sentence at a time, shown when the art changes to that sentence's scene, not on every realtime frame: each art request carries the sentence's id, and the caption appears with the first image made for it. Without an art engine, each sentence shows as soon as it is recognised. After a recording, the final painting replays the recording's sentences one by one |
 | **AI & keys** | Sign-Speak, fal.ai and Gemini keys; art engine, AI-layer opacity, cost cap, *Generate now* |
 | **Debug → Inject** | With Debug on, type a phrase to feed it through the pipeline as if it were signed |
 

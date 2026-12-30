@@ -38,6 +38,8 @@ export class FalEngine implements ArtEngine {
   private conn: { send(input: unknown): void; close(): void } | null = null;
   private closed = false;
   private inFlight = false;
+  /** Tag of the realtime frame in flight (one at a time, so the next result is for it). */
+  private sentTag: number | undefined;
   private sentAt = 0;
   private seed = Math.floor(Math.random() * 1e9);
 
@@ -68,7 +70,7 @@ export class FalEngine implements ArtEngine {
         if (!img?.content || this.closed) return;
         const bytes = new Uint8Array(img.content); // copy into a plain ArrayBuffer for Blob
         const url = URL.createObjectURL(new Blob([bytes], { type: img.content_type ?? 'image/jpeg' }));
-        this.cb.onImage(url, true);
+        this.cb.onImage(url, true, this.sentTag);
       },
       onError: (err) => {
         this.inFlight = false;
@@ -103,7 +105,7 @@ export class FalEngine implements ArtEngine {
     };
   }
 
-  streamFrame(prompt: string, image: string): void {
+  streamFrame(prompt: string, image: string, tag?: number): void {
     if (!this.conn || !this.realtime) return;
     const now = performance.now();
     // One frame in flight at a time (with a timeout in case a reply is lost).
@@ -111,14 +113,15 @@ export class FalEngine implements ArtEngine {
     if (!this.limiter.take(now)) return;
     this.inFlight = true;
     this.sentAt = now;
+    this.sentTag = tag;
     this.conn.send(this.realtimeInput(prompt, image));
   }
 
-  phrase(prompt: string, image: string): void {
+  phrase(prompt: string, image: string, tag?: number): void {
     if (this.realtime) {
       // Realtime: the next streamed frame already carries the new prompt; nudge one now.
       this.inFlight = false;
-      this.streamFrame(prompt, image);
+      this.streamFrame(prompt, image, tag);
       return;
     }
     if (!this.client || !this.limiter.take()) return;
@@ -127,14 +130,14 @@ export class FalEngine implements ArtEngine {
       .subscribe(ART.fal.restEndpoint, { input: this.restInput(prompt, image) })
       .then((res) => {
         const url = (res.data as FalImageOutput).images?.[0]?.url;
-        if (url && !this.closed) this.cb.onImage(url, false);
+        if (url && !this.closed) this.cb.onImage(url, false, tag);
         this.cb.onStatus({ kind: 'limited', note: 'one image per phrase' });
       })
       .catch((err) => this.cb.onStatus({ kind: 'error', message: errorText(err) }));
   }
 
   /** Final painting: one queue request (higher quality than a realtime frame). */
-  async final(prompt: string, image: string): Promise<void> {
+  async final(prompt: string, image: string, tag?: number): Promise<void> {
     this.conn?.close(); // stop realtime frames first
     this.conn = null;
     if (!this.limiter.take()) {
@@ -146,7 +149,7 @@ export class FalEngine implements ArtEngine {
       const client = await this.ready;
       const res = await client.subscribe(ART.fal.restEndpoint, { input: this.restInput(prompt, image) });
       const url = (res.data as FalImageOutput).images?.[0]?.url;
-      if (url) this.cb.onImage(url, false);
+      if (url) this.cb.onImage(url, false, tag);
       this.cb.onStatus({ kind: 'ready', note: 'final painting' });
     } catch (err) {
       this.cb.onStatus({ kind: 'error', message: errorText(err) });

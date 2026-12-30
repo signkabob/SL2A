@@ -47,6 +47,9 @@ const loadKeys = (): Record<Provider, { key: string; source: ReturnType<typeof l
 
 type Phase = { kind: 'intro' } | { kind: 'loading'; message: string } | { kind: 'running' } | { kind: 'error'; message: string };
 
+/** Art-request tag of the end-of-recording painting (its caption replays the recording's sentences). */
+const FINAL_TAG = -1;
+
 export default function App() {
   const videoRef = useRef<HTMLVideoElement>(null);
   const bgRef = useRef<HTMLCanvasElement>(null);
@@ -71,7 +74,10 @@ export default function App() {
   const placements = useRef(new PlacementTracker());
   const recStart = useRef(0);
   /** Current locked phrase and (optional) enhanced scene, read by the frame loop. */
-  const phraseRef = useRef({ text: '', scene: '' as string | undefined, changedAt: -Infinity });
+  const phraseRef = useRef({ id: 0, text: '', scene: '' as string | undefined, changedAt: -Infinity });
+  /** Each locked sentence by id: art requests carry the id, and its caption shows when its scene arrives. */
+  const sentences = useRef(new Map<number, string>());
+  const sentenceSeq = useRef(0);
 
   const [phase, setPhase] = useState<Phase>({ kind: 'intro' });
   const [preset, setPreset] = useState<StyleId>('watercolor');
@@ -87,12 +93,12 @@ export default function App() {
   });
   // Off by default: Sign Activity Detection (preview) can miss signing, and then nothing is recognised.
   const [handsFree, setHandsFree] = useState(() => loadPref<string>('handsFreeV2', '0') === '1');
-  const [caption, setCaption] = useState(false);
+  const [caption, setCaption] = useState(() => loadPref<string>('caption', '1') === '1');
   /** Recent Sign-Speak server events, for diagnosing recognition. */
   const [ssLog, setSsLog] = useState<string[]>([]);
   const ssLogRef = useRef(ssLog);
   ssLogRef.current = ssLog;
-  const [captionText, setCaptionText] = useState({ text: '', interim: '', fresh: false });
+  const [captionText, setCaptionText] = useState({ text: '', fresh: false });
   const [engine, setEngine] = useState<EngineId>(() => {
     const e = loadPref<EngineId>('engine', 'off');
     return ENGINES.includes(e) ? e : 'off';
@@ -149,24 +155,45 @@ export default function App() {
     const e = engineRef.current;
     const p = painter.current;
     if (!e || !p) return;
-    e.phrase(currentPrompt.current(), p.snapshot(ART.snapshotSize));
+    e.phrase(currentPrompt.current(), p.snapshot(ART.snapshotSize), phraseRef.current.id || undefined);
   });
 
-  const captionTimer = useRef(0);
-  const showCaption = useRef((buf: PhraseBuffer) => {
-    setCaptionText({ text: buf.text, interim: buf.interim, fresh: true });
-    window.clearTimeout(captionTimer.current);
-    captionTimer.current = window.setTimeout(() => setCaptionText((c) => ({ ...c, interim: '', fresh: false })), 6000);
+  // ---- Captions: one sentence at a time, shown when the art changes scene ----
+  const captionTimers = useRef<number[]>([]);
+  const captionShown = useRef(0);
+  /** Show these sentences one after another (3.5 s each), then dim the last one. */
+  const showCaption = useRef((lines: string[]) => {
+    captionTimers.current.forEach((t) => window.clearTimeout(t));
+    captionTimers.current = [];
+    lines.forEach((text, i) => {
+      captionTimers.current.push(window.setTimeout(() => setCaptionText({ text, fresh: true }), i * 3500));
+    });
+    captionTimers.current.push(window.setTimeout(() => setCaptionText((c) => ({ ...c, fresh: false })), (lines.length - 1) * 3500 + 6000));
+  });
+  /** An art image arrived for sentence `tag`: caption it if it is a new scene (not every realtime frame). */
+  const captionForImage = useRef((tag?: number) => {
+    if (tag === undefined || tag === captionShown.current) return;
+    captionShown.current = tag;
+    if (tag === FINAL_TAG) {
+      const lines = sessionText.current.map((s) => s.text);
+      if (lines.length) showCaption.current(lines);
+      return;
+    }
+    const text = sentences.current.get(tag);
+    if (text) showCaption.current([text]);
   });
 
   const phrases = useRef<PhraseBuffer>(null!);
   if (!phrases.current) {
     phrases.current = new PhraseBuffer((phrase, _newText, result, span) => {
       modulator.current.ingest(result, performance.now());
-      showCaption.current(phrases.current);
       sessionText.current.push({ text: _newText, span, lockedAt: performance.now() });
       if (!liveRef.current) return; // words arriving after the recording go into the final painting only
-      const ph = { text: phrase, scene: undefined as string | undefined, changedAt: performance.now() };
+      const id = ++sentenceSeq.current;
+      sentences.current.set(id, _newText);
+      // No art engine: no scene changes to wait for, so caption right away.
+      if (!engineRef.current) captionForImage.current(id);
+      const ph = { id, text: phrase, scene: undefined as string | undefined, changedAt: performance.now() };
       phraseRef.current = ph;
       const { enhance: enh, geminiKey } = settingsRef.current;
       if (enh && geminiKey && engineRef.current) {
@@ -265,7 +292,11 @@ export default function App() {
           // sharpens over the next frames instead of being re-drawn from blank paper.
           const ai = aiLayer.current?.hasImage && aiRef.current ? { canvas: aiRef.current, alpha: ART.feedbackAlpha } : undefined;
           const spec = eng.streamSnapshot;
-          eng.streamFrame(currentPrompt.current(), spec ? p.snapshot(spec.size, { ...spec, ai }) : p.snapshot(ART.snapshotSize, { ai }));
+          eng.streamFrame(
+            currentPrompt.current(),
+            spec ? p.snapshot(spec.size, { ...spec, ai }) : p.snapshot(ART.snapshotSize, { ai }),
+            phraseRef.current.id || undefined,
+          );
         }
       }
 
@@ -359,7 +390,11 @@ export default function App() {
     recStart.current = performance.now();
     sessionText.current = [];
     phrases.current.clear();
-    phraseRef.current = { text: '', scene: undefined, changedAt: -Infinity };
+    phraseRef.current = { id: 0, text: '', scene: undefined, changedAt: -Infinity };
+    sentences.current.clear();
+    captionShown.current = 0;
+    captionTimers.current.forEach((t) => window.clearTimeout(t));
+    setCaptionText({ text: '', fresh: false });
     setLiveUntil(Date.now() + SESSION.maxSeconds * 1000);
   }, []);
 
@@ -393,7 +428,7 @@ export default function App() {
       const prompt = buildPrompt({ phrase, scene, style, mood: { temperature: 0, contrast: 0, texture: 0 }, session: desc, layout });
       setFinalPrompt(prompt);
       const ai = aiLayer.current?.hasImage && aiRef.current ? { canvas: aiRef.current, alpha: 1 } : undefined;
-      await Promise.race([e.final(prompt, p.snapshot(ART.snapshotSize, { ai })), new Promise((r) => setTimeout(r, 60_000))]);
+      await Promise.race([e.final(prompt, p.snapshot(ART.snapshotSize, { ai }), FINAL_TAG), new Promise((r) => setTimeout(r, 60_000))]);
     };
     run().finally(() => !cancelled && setFinalizing(false));
     return () => {
@@ -417,7 +452,6 @@ export default function App() {
         // Interim words nudge the mood; locked words go through the phrase buffer.
         if (!u.done) modulator.current.ingest({ prediction: toRecognitionResult(u).prediction.filter((p) => !p.finished) }, performance.now());
         phrases.current.ingest(u);
-        showCaption.current(phrases.current);
       },
       onStatus: (s) => {
         setSemStatus(s);
@@ -449,7 +483,10 @@ export default function App() {
       return;
     }
     const cb = {
-      onImage: (url: string, realtime: boolean) => aiLayer.current?.show(url, realtime ? ART.crossfadeMs.realtime : ART.crossfadeMs.single),
+      onImage: (url: string, realtime: boolean, tag?: number) => {
+        aiLayer.current?.show(url, realtime ? ART.crossfadeMs.realtime : ART.crossfadeMs.single);
+        captionForImage.current(tag);
+      },
       onStatus: setArtStatus,
     };
     const e: ArtEngine =
@@ -466,8 +503,9 @@ export default function App() {
     painter.current?.clear();
     aiLayer.current?.clear();
     phrases.current.clear();
-    phraseRef.current = { text: '', scene: undefined, changedAt: -Infinity };
-    setCaptionText({ text: '', interim: '', fresh: false });
+    phraseRef.current = { id: 0, text: '', scene: undefined, changedAt: -Infinity };
+    captionTimers.current.forEach((t) => window.clearTimeout(t));
+    setCaptionText({ text: '', fresh: false });
   }, []);
 
   const save = useCallback(async () => {
@@ -555,7 +593,10 @@ export default function App() {
           semanticStatus={semStatus}
           caption={caption}
           finalizing={finalizing}
-          onCaption={setCaption}
+          onCaption={(v) => {
+            savePref('caption', v ? '1' : '0');
+            setCaption(v);
+          }}
           artLabel={artChip(engine, artStatus)}
           live={live}
           remaining={remaining}

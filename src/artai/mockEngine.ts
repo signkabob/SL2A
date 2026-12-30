@@ -18,14 +18,14 @@ export class MockEngine implements ArtEngine {
     cb.onStatus({ kind: 'ready', note: 'mock' });
   }
   streamFrame(): void {}
-  final(prompt: string, image: string): Promise<void> {
+  final(prompt: string, image: string, tag?: number): Promise<void> {
     return new Promise((resolve) => {
       const done = this.cb.onImage;
-      this.cb = { ...this.cb, onImage: (url, rt) => (done(url, rt), (this.cb = { ...this.cb, onImage: done }), resolve()) };
-      this.phrase(prompt, image);
+      this.cb = { ...this.cb, onImage: (url, rt, tg) => (done(url, rt, tg), (this.cb = { ...this.cb, onImage: done }), resolve()) };
+      this.phrase(prompt, image, tag);
     });
   }
-  phrase(prompt: string, image: string): void {
+  phrase(prompt: string, image: string, tag?: number): void {
     this.cb.onStatus({ kind: 'working' });
     const img = new Image();
     img.onload = () => {
@@ -49,7 +49,7 @@ export class MockEngine implements ArtEngine {
         ctx.fill();
       }
       window.setTimeout(() => {
-        this.cb.onImage(c.toDataURL('image/png'), false);
+        this.cb.onImage(c.toDataURL('image/png'), false, tag);
         this.cb.onStatus({ kind: 'ready', note: 'mock' });
       }, 300);
     };

@@ -105,7 +105,6 @@ select option { background: #1c1a24; }
   text-align: center; backdrop-filter: blur(6px); pointer-events: none; transition: opacity 1.2s;
 }
 .caption.stale { opacity: 0.35; }
-.caption .interim { opacity: 0.6; font-style: italic; }
 
 /* Debug: inject a phrase as if it were signed */
 .inject { position: absolute; right: 16px; top: 16px; display: flex; gap: 6px; z-index: 5; }
