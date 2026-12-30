@@ -120,6 +120,10 @@ export class SignSpeakClient {
   private clientSecret: string | null = null;
   private videoTrack: MediaStreamTrack | null = null;
   private stopped = false;
+  /** An utterance is open on the server (between slr.started and slr.stopped). */
+  private utteranceOpen = false;
+  /** stop() was called and we are waiting for the last slr.transcript.done. */
+  private closing: number | null = null;
   private manualTimer: number | null = null;
 
   constructor(private opts: SignSpeakOptions) {}
@@ -241,6 +245,7 @@ export class SignSpeakClient {
 
   private send(event: Record<string, unknown>) {
     if (this.events?.readyState === 'open') {
+      this.opts.onLog?.(`→ ${String(event.type)}`);
       this.events.send(JSON.stringify({ event_id: crypto.randomUUID(), ...event }));
     }
   }
@@ -256,6 +261,12 @@ export class SignSpeakClient {
     }
     this.opts.onLog?.(describeEvent(ev));
     switch (ev.type) {
+      case 'slr.started':
+        this.utteranceOpen = true;
+        break;
+      case 'slr.stopped':
+        this.utteranceOpen = false;
+        break;
       case 'session.waiting':
         this.opts.onStatus({ kind: 'waiting', position: ev.queue_position ?? null });
         break;
@@ -282,6 +293,7 @@ export class SignSpeakClient {
           segments.push({ id: `${ev.item_id}-all`, text: ev.text, start: 0, end: 0, status: done ? 'final' : 'tentative' });
         }
         this.opts.onTranscript({ itemId: String(ev.item_id ?? ''), segments, done, confidence: ev.confidence ?? null });
+        if (done && this.closing !== null) this.finishStop(); // the last words are in: hang up
         break;
       }
       case 'error': {
@@ -312,8 +324,25 @@ export class SignSpeakClient {
     this.opts.onStatus({ kind: 'error', message });
   }
 
-  /** Step 5: hang up. */
+  /**
+   * Step 5: hang up. If an utterance is open, first send slr.stop and wait (up to
+   * 4 s) for its slr.transcript.done, so the words signed just before the session
+   * ends are not lost.
+   */
   stop(): void {
+    if (this.stopped || this.closing !== null) return;
+    if (this.utteranceOpen && this.events?.readyState === 'open') {
+      this.send({ type: 'slr.stop' });
+      this.closing = window.setTimeout(() => this.finishStop(), 4000);
+      return;
+    }
+    this.finishStop();
+  }
+
+  private finishStop() {
+    if (this.closing !== null) window.clearTimeout(this.closing);
+    this.closing = null;
+    if (this.stopped) return;
     this.teardown();
     this.opts.onStatus({ kind: 'off' });
   }

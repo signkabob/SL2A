@@ -172,8 +172,13 @@ export function SettingsPanel(p: SettingsPanelProps) {
         </p>
         <label className="check" title="Sign Activity Detection starts and stops recognition automatically (preview feature)">
           <input type="checkbox" checked={p.handsFree} onChange={(e) => p.onHandsFree(e.target.checked)} />
-          Hands-free (auto-detect when you sign)
+          Hands-free (preview)
         </label>
+        <p className="muted small">
+          Off (recommended): everything you sign during a session is recognised. On: Sign-Speak's activity
+          detector starts recognition only when it sees you signing toward the camera; if it misses you, nothing is
+          recognised.
+        </p>
         <p className="status">Status: <strong>{semText(p.status)}</strong></p>
         {p.events.length > 0 && (
           <details className="events">

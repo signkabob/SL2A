@@ -74,7 +74,8 @@ export default function App() {
     const m = loadPref('ssModel', SIGN_SPEAK.defaultModel);
     return (SIGN_SPEAK.models as readonly string[]).includes(m) ? m : SIGN_SPEAK.defaultModel;
   });
-  const [handsFree, setHandsFree] = useState(() => loadPref<string>('handsFree', '1') === '1');
+  // Off by default: Sign Activity Detection (preview) can miss signing, and then nothing is recognised.
+  const [handsFree, setHandsFree] = useState(() => loadPref<string>('handsFreeV2', '0') === '1');
   const [caption, setCaption] = useState(false);
   /** MediaPipe brushes on/off (off: only Sign-Speak + art AI shape the picture). */
   const [brushes, setBrushes] = useState(() => loadPref<string>('brushes', '0') === '1');
@@ -521,7 +522,7 @@ export default function App() {
           }}
           handsFree={handsFree}
           onHandsFree={(v) => {
-            savePref('handsFree', v ? '1' : '0');
+            savePref('handsFreeV2', v ? '1' : '0');
             setHandsFree(v);
           }}
           status={semStatus}

@@ -184,7 +184,7 @@ Without keys the app runs in **Local-Only MediaPipe Mode**, which is fully funct
 ### 1. Sign-Speak: sign recognition
 
 - Create a **publishable key** (it starts with `s8k_pk_`) in the [Sign-Speak dashboard](https://sign-speak.com). Publishable keys are designed for browsers. Keys from Sign-Speak's older, unversioned API **do not work** with `/v1`; the panel tells you if your key looks like one.
-- Choose a model (`iris.5.glance` by default, `view` or `gaze` for higher accuracy). *Hands-free* uses Sign-Speak's Sign Activity Detection (a preview feature) to start and stop recognition automatically; if your account doesn't have it, the status says `beta_required`; untick it.
+- Choose a model (`iris.5.glance` by default, `view` or `gaze` for higher accuracy). *Hands-free* (off by default) uses Sign-Speak's Sign Activity Detection (a preview feature) to start and stop recognition automatically. It filters on gaze, so if it doesn't see you signing toward the camera nothing is recognised; leave it off unless you need it. With it off, recognition runs for the whole session, and when the session ends the app sends `slr.stop` and waits for the final transcript before hanging up.
 - **How it works** (`src/semantic/signSpeakClient.ts`, per [docs.sign-speak.com/guides/realtime](https://docs.sign-speak.com/guides/realtime)):
   1. `POST /v1/realtime/client_secrets` with your publishable key mints a one-session client secret.
   2. A WebRTC call is opened with `POST /v1/realtime/calls`, sending a 640×480 copy of the camera video (no audio).
