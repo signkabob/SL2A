@@ -162,6 +162,7 @@ npm run preview    # serve dist/ at http://localhost:4173/SL2A/
 
 | Control | Action |
 |---|---|
+| **● Start video** | Starts a video session: Sign-Speak recognition and the art AI run for **at most 60 seconds**, then stop by themselves (press **■ Stop** to end early). Nothing is sent or charged outside a session |
 | **Clear** (or `C`) | Wipe the painting |
 | **Save PNG** | Download the painting (paper + AI layer + paint, no UI) |
 | **Style** | Watercolor Wash · Impasto Oil · Ink Ribbon |
@@ -198,7 +199,7 @@ Without keys the app runs in **Local-Only MediaPipe Mode**, which is fully funct
 
 *Enhance prompts with Gemini text* (needs a Gemini key) rewrites ASL gloss such as "ME LOVE OCEAN" into a vivid scene before it is painted. Prompts always end with "no text, no letters", so words are not painted into the image.
 
-**Costs:** both are paid per request. The *Max requests / min* slider is a hard cap (default 30). Set a spending limit on your fal key, and restrict your Gemini key to the Generative Language API and to your site's address in Google Cloud.
+**Costs:** Sign-Speak and both art AIs are paid. They run only during a **video session** (toolbar **● Start video**), which stops automatically after 60 seconds (`SESSION.maxSeconds` in `src/config.ts`). Within a session, the *Max requests / min* slider caps art requests (default 30). Set a spending limit on your fal key, and restrict your Gemini key to the Generative Language API and to your site's address in Google Cloud.
 
 > fal and Google recommend a server-side proxy for production keys. This app is a static site with no server, so keys are used straight from your browser, as you chose by pasting them. Use keys with low limits.
 

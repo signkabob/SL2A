@@ -12,7 +12,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ART, PAINT, SIGN_SPEAK } from './config';
+import { ART, PAINT, SESSION, SIGN_SPEAK } from './config';
 import { AiLayer } from './artai/aiLayer';
 import { FalEngine } from './artai/falEngine';
 import { enhanceWithGemini, GeminiEngine } from './artai/geminiEngine';
@@ -85,6 +85,10 @@ export default function App() {
   const [aiOpacity, setAiOpacity] = useState(() => Number(loadPref('aiOpacity', '0.85')));
   const [maxPerMin, setMaxPerMin] = useState(() => Number(loadPref('maxPerMin', String(ART.defaultMaxPerMinute))));
   const [enhance, setEnhance] = useState(() => loadPref<string>('enhance', '0') === '1');
+  /** Video session: cloud services run only while this is set (auto-stops after SESSION.maxSeconds). */
+  const [liveUntil, setLiveUntil] = useState<number | null>(null);
+  const [remaining, setRemaining] = useState(0);
+  const live = phase.kind === 'running' && liveUntil !== null;
   const [semStatus, setSemStatus] = useState<SemanticStatus>({ kind: 'off' });
 
   // Mirror UI state into refs read by the frame loop.
@@ -276,9 +280,26 @@ export default function App() {
     [],
   );
 
+  // ---- Video session timer (cost guard) ------------------------------------
+  useEffect(() => {
+    if (liveUntil === null) return;
+    const tick = () => {
+      const left = Math.max(0, Math.ceil((liveUntil - Date.now()) / 1000));
+      setRemaining(left);
+      if (left <= 0) setLiveUntil(null);
+    };
+    tick();
+    const t = window.setInterval(tick, 250);
+    return () => window.clearInterval(t);
+  }, [liveUntil]);
+
+  const toggleLive = useCallback(() => {
+    setLiveUntil((u) => (u === null ? Date.now() + SESSION.maxSeconds * 1000 : null));
+  }, []);
+
   // ---- Optional cloud semantic layer ---------------------------------------
   useEffect(() => {
-    if (phase.kind !== 'running' || !keys.signspeak.key || !stream.current) {
+    if (!live || !keys.signspeak.key || !stream.current) {
       modulator.current.setActive(false);
       setSemStatus({ kind: 'off' });
       return;
@@ -301,7 +322,7 @@ export default function App() {
     });
     client.start();
     return () => client.stop();
-  }, [phase.kind, keys.signspeak.key, model, handsFree]);
+  }, [live, keys.signspeak.key, model, handsFree]);
 
   // ---- Art engine ----------------------------------------------------------
   useEffect(() => {
@@ -309,7 +330,7 @@ export default function App() {
   }, [maxPerMin]);
 
   useEffect(() => {
-    if (phase.kind !== 'running' || engine === 'off') {
+    if (!live || engine === 'off') {
       setArtStatus({ kind: 'off' });
       return;
     }
@@ -329,7 +350,7 @@ export default function App() {
       e.close();
       if (engineRef.current === e) engineRef.current = null;
     };
-  }, [phase.kind, engine, keys.fal.key, keys.gemini.key]);
+  }, [live, engine, keys.fal.key, keys.gemini.key]);
 
   // ---- Actions --------------------------------------------------------------
   const clearAll = useCallback(() => {
@@ -425,6 +446,10 @@ export default function App() {
           caption={caption}
           onCaption={setCaption}
           artLabel={artChip(engine, artStatus)}
+          live={live}
+          remaining={remaining}
+          onLive={toggleLive}
+          cloudReady={!!keys.signspeak.key || engine !== 'off'}
         />
       )}
 
@@ -487,6 +512,7 @@ export default function App() {
             savePref('enhance', v ? '1' : '0');
             setEnhance(v);
           }}
+          live={live}
           onGenerate={() => generate.current()}
           onClose={() => setSettingsOpen(false)}
         />

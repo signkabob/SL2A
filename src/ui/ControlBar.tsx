@@ -1,4 +1,4 @@
-import { PAINT } from '../config';
+import { PAINT, SESSION } from '../config';
 import { STYLE_PRESETS, type StyleId } from '../render/palette';
 import type { SemanticStatus } from '../semantic/signSpeakClient';
 
@@ -21,6 +21,13 @@ export interface ControlBarProps {
   caption: boolean;
   onCaption: (v: boolean) => void;
   artLabel: { text: string; cls: string } | null;
+  /** A video session (paid cloud services) is running. */
+  live: boolean;
+  /** Seconds left in the session. */
+  remaining: number;
+  onLive: () => void;
+  /** A Sign-Speak key or an art engine is configured. */
+  cloudReady: boolean;
 }
 
 /** Slider position <-> decay seconds. The last step means "never fade". */
@@ -47,6 +54,19 @@ export function ControlBar(p: ControlBarProps) {
   const mode = modeLabel(p.semanticStatus);
   return (
     <div className="control-bar" role="toolbar" aria-label="Painting controls">
+      <button
+        className={`live-btn ${p.live ? 'is-live' : ''}`}
+        aria-pressed={p.live}
+        onClick={p.onLive}
+        disabled={!p.live && !p.cloudReady}
+        title={
+          p.cloudReady
+            ? `Send video to Sign-Speak and run the art AI for up to ${SESSION.maxSeconds} seconds`
+            : 'Add a Sign-Speak key or choose an art engine under AI & keys first'
+        }
+      >
+        {p.live ? `■ Stop ${Math.floor(p.remaining / 60)}:${String(p.remaining % 60).padStart(2, '0')}` : '● Start video'}
+      </button>
       <button onClick={p.onClear} title="Clear canvas (C)">Clear</button>
       <button onClick={p.onSave} title="Save painting as PNG">Save PNG</button>
 

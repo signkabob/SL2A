@@ -110,3 +110,8 @@ select option { background: #1c1a24; }
 /* Debug: inject a phrase as if it were signed */
 .inject { position: absolute; left: 16px; top: 16px; display: flex; gap: 6px; z-index: 5; }
 .inject input { width: 240px; }
+
+/* Video session (cloud) button */
+.live-btn { font-weight: 600; }
+.live-btn.is-live { color: #fff; background: #c8324a; border-color: #ff6b81; font-variant-numeric: tabular-nums; }
+.live-btn:disabled { opacity: 0.45; cursor: not-allowed; }

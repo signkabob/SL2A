@@ -69,7 +69,8 @@ export class GeminiEngine implements ArtEngine {
     this.cb.onStatus({ kind: 'working' });
     this.generate(req.prompt, req.image)
       .then((url) => {
-        if (!this.closed && url) this.cb.onImage(url, false);
+        // Still shown if the session ended meanwhile: it has already been paid for.
+        if (url) this.cb.onImage(url, false);
         this.cb.onStatus({ kind: 'ready', note: ART.gemini.imageModels[this.modelIdx] });
       })
       .catch((err) => this.cb.onStatus({ kind: 'error', message: errorText(err) }))

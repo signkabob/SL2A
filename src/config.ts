@@ -124,3 +124,12 @@ export const ART = {
   /** Crossfade time between AI images, ms. */
   crossfadeMs: { realtime: 250, single: 1500 },
 };
+
+/**
+ * Paid cloud services (Sign-Speak video recognition and the art AI) run only during a
+ * video session started with the toolbar's Start button, and each session stops by
+ * itself after this many seconds, as a cost guard. Local painting is never limited.
+ */
+export const SESSION = {
+  maxSeconds: 60,
+};

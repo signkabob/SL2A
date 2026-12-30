@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { SIGN_SPEAK } from '../config';
+import { SESSION, SIGN_SPEAK } from '../config';
 import type { ArtStatus, EngineId } from '../artai/types';
 import { signSpeakKeyKind, type KeySource, type Provider } from '../semantic/apiKey';
 import type { SemanticStatus } from '../semantic/signSpeakClient';
@@ -30,6 +30,8 @@ export interface SettingsPanelProps {
   onMaxPerMin: (v: number) => void;
   enhance: boolean;
   onEnhance: (v: boolean) => void;
+  /** A video session is running (cloud services are on). */
+  live: boolean;
   onGenerate: () => void;
   onClose: () => void;
 }
@@ -133,6 +135,10 @@ export function SettingsPanel(p: SettingsPanelProps) {
         <h2>AI &amp; keys</h2>
         <button className="close" onClick={p.onClose} aria-label="Close settings">×</button>
       </header>
+      <p className="muted">
+        Nothing is sent or charged until you press <strong>● Start video</strong>. Each session stops by itself
+        after {SESSION.maxSeconds} seconds.
+      </p>
       <p className="warn">
         Keys stay in your browser and are sent only to that provider's API. Only Sign-Speak receives
         camera video (no audio). The art AI receives small snapshots of the <em>painting</em>, never the camera.
@@ -207,7 +213,11 @@ export function SettingsPanel(p: SettingsPanelProps) {
           <input type="range" min={2} max={180} step={1} value={p.maxPerMin} onChange={(e) => p.onMaxPerMin(Number(e.target.value))} />
         </label>
         <div className="row">
-          <button onClick={p.onGenerate} disabled={p.engine === 'off' || (needsKey && !p.keys[p.engine as Provider].key)}>
+          <button
+            onClick={p.onGenerate}
+            disabled={!p.live || p.engine === 'off' || (needsKey && !p.keys[p.engine as Provider].key)}
+            title={p.live ? undefined : 'Start a video session first'}
+          >
             Generate now
           </button>
         </div>
