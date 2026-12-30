@@ -84,7 +84,7 @@ export const SIGN_SPEAK = {
   interimRateHz: 3,
   fps: 30 as 15 | 30,
   /** eager | balanced | patient: how soon continuous mode locks words. */
-  eagerness: 'eager',
+  eagerness: 'balanced',
   /** Camera size sent to Sign-Speak (the docs recommend ~640x480 for speed). */
   sendWidth: 640,
   sendHeight: 480,
@@ -108,7 +108,7 @@ export const ART = {
     /** Minimum ms between realtime frames. */
     intervalMs: 350,
     /** REST image-to-image: how much the AI may depart from the painting (0 = copy, 1 = ignore). */
-    strength: 0.75,
+    strength: 0.85,
     steps: 12,
   },
   gemini: {
@@ -121,6 +121,8 @@ export const ART = {
   snapshotSize: 512,
   /** Hard cap on image requests per minute, as a cost guard (UI-adjustable). */
   defaultMaxPerMinute: 30,
+  /** How strongly the previous realtime AI frame is blended into the next input (0..1). */
+  feedbackAlpha: 0.8,
   /** Crossfade time between AI images, ms. */
   crossfadeMs: { realtime: 250, single: 1500 },
 };

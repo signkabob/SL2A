@@ -5,7 +5,7 @@
  *     aligned with the ghost video, which uses object-fit: cover)
  *   - the torso frame axes and signing-space zone boxes (in image space)
  *   - crosshairs where each palm lands on the PAINTING (canvas space)
- *   - a panel of raw feature values (numbers only, never recognised text)
+ *   - a panel of raw feature values, what Sign-Speak heard, and the art prompt
  */
 
 import { HandLandmarker, PoseLandmarker } from '@mediapipe/tasks-vision';
@@ -25,6 +25,10 @@ export interface DebugInfo {
   mirror: boolean;
   videoW: number;
   videoH: number;
+  /** Locked words [+ interim words] from Sign-Speak. */
+  heard?: string;
+  /** The prompt the art engine currently receives. */
+  prompt?: string;
 
 }
 
@@ -183,6 +187,8 @@ function drawPanel(ctx: CanvasRenderingContext2D, f: FrameFeatures | null, info:
     `semantic ${info.semanticStatus.kind}${info.semanticStatus.kind === 'error' ? ' (' + info.semanticStatus.message + ')' : ''}`,
     `   hue ${info.semantic.hueShift.toFixed(0)}°  valence ${n(info.semantic.valence)}  arousal ${info.semantic.arousal.toFixed(2)}  wash ${info.semantic.wash.toFixed(2)}`,
   );
+  lines.push(...wrap(`heard   ${info.heard || '-'}`, 84));
+  if (info.prompt) lines.push(...wrap(`prompt  ${info.prompt}`, 84));
 
 
   const fs = 12 * dpr;
@@ -196,4 +202,18 @@ function drawPanel(ctx: CanvasRenderingContext2D, f: FrameFeatures | null, info:
   ctx.fillRect(x, y, w, h);
   ctx.fillStyle = '#d8f5e0';
   lines.forEach((l, i) => ctx.fillText(l, x + 10 * dpr, y + 7 * dpr + (i + 0.8) * lh));
+}
+
+/** Splits a long line into chunks of at most `width` characters, at spaces. */
+function wrap(text: string, width: number): string[] {
+  const out: string[] = [];
+  let line = '';
+  for (const word of text.split(' ')) {
+    if (line && line.length + word.length + 1 > width) {
+      out.push(line);
+      line = '        ' + word;
+    } else line = line ? `${line} ${word}` : word;
+  }
+  if (line) out.push(line);
+  return out;
 }

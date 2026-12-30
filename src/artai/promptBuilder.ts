@@ -19,23 +19,39 @@ export interface PromptInput {
   scene?: string;
 }
 
+/**
+ * Subject first, then style: image models weight the start of a prompt most, and a
+ * long style clause in front of the phrase made them restyle the brushstrokes instead
+ * of painting what was signed. The live strokes are described as a loose guide only.
+ */
 export function buildPrompt(p: PromptInput): string {
-  const subject = p.scene?.trim() || (p.phrase.trim() ? `an evocative scene expressing "${p.phrase.trim().toLowerCase()}"` : 'an abstract gestural composition of flowing motion');
-  const parts = [`${STYLE[p.style]} of ${subject}`];
-  if (p.mood.temperature > 0.3) parts.push('warm golden palette');
-  else if (p.mood.temperature < -0.3) parts.push('cool blue and violet palette');
-  if (p.mood.texture > 0.5) parts.push('energetic, turbulent');
-  if (p.mood.contrast > 0.5) parts.push('dramatic lighting');
-  parts.push('painterly, fine art, no text, no letters, no words, no watermark');
-  return parts.join(', ');
+  const phrase = p.phrase.trim().replace(/[.!?]+$/, '');
+  const mood: string[] = [];
+  if (p.mood.temperature > 0.3) mood.push('warm golden palette');
+  else if (p.mood.temperature < -0.3) mood.push('cool blue and violet palette');
+  if (p.mood.texture > 0.5) mood.push('energetic, turbulent');
+  if (p.mood.contrast > 0.5) mood.push('dramatic lighting');
+  const tail = [...mood, 'painterly fine art', 'no text, no letters, no words, no watermark'].join(', ');
+
+  if (!p.scene?.trim() && !phrase) {
+    // Nothing signed yet: let the strokes lead.
+    return `a ${STYLE[p.style]} of an abstract gestural composition of flowing motion, ${tail}`;
+  }
+  const subject = p.scene?.trim() || `the scene this describes, shown literally: ${phrase}`;
+  return (
+    `a ${STYLE[p.style]} clearly depicting ${subject}. ` +
+    'Concrete, recognizable figurative subjects in a complete scene; the existing marks are only a loose guide for colour and layout. ' +
+    tail
+  );
 }
 
-/** Instruction for the optional Gemini text model that rewrites ASL gloss into a scene. */
+/** Instruction for the optional Gemini text model that rewrites a signed phrase into a scene. */
 export function enhancerInstruction(phrase: string): string {
   return (
-    'You turn short phrases recognised from American Sign Language (often in gloss form, e.g. "ME LOVE OCEAN") ' +
-    'into a single vivid visual scene description for a painter. Reply with ONE line of at most 30 words: ' +
-    'only concrete imagery, colours and motion; no quotes, no lettering, no explanations.' +
+    'You turn short phrases recognised from American Sign Language (English sentences, sometimes in gloss form ' +
+    'such as "ME LOVE OCEAN") into a single vivid visual scene for a painter. Name the concrete people, animals, ' +
+    'objects and places to paint. Reply with ONE line of at most 30 words: only imagery, colours and motion; ' +
+    'no quotes, no lettering, no explanations.' +
     `\nPhrase: ${phrase}`
   );
 }

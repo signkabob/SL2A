@@ -108,7 +108,7 @@ select option { background: #1c1a24; }
 .caption .interim { opacity: 0.6; font-style: italic; }
 
 /* Debug: inject a phrase as if it were signed */
-.inject { position: absolute; left: 16px; top: 16px; display: flex; gap: 6px; z-index: 5; }
+.inject { position: absolute; right: 16px; top: 16px; display: flex; gap: 6px; z-index: 5; }
 .inject input { width: 240px; }
 
 /* Video session (cloud) button */

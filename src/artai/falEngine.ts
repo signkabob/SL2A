@@ -82,7 +82,7 @@ export class FalEngine implements ArtEngine {
   /** Realtime klein is an edit model: it takes an instruction, not a description. */
   private realtimeInput(prompt: string, image: string) {
     return {
-      prompt: `Turn this into ${prompt}`,
+      prompt: `Turn this into ${prompt}`, // prompt starts with "a <style> clearly depicting …"
       image_url: image,
       num_inference_steps: ART.fal.realtimeSteps,
       image_size: 'square',

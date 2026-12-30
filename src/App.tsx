@@ -218,8 +218,12 @@ export default function App() {
         const moving = (latest.current?.energy ?? 0) > 0.05 || now - phraseRef.current.changedAt < 3000 || !aiLayer.current?.hasImage;
         if (moving && now - lastStream > interval) {
           lastStream = now;
+          // Feed the last AI frame back in (under the live strokes), so a subject that
+          // appears persists and sharpens over the next frames instead of being re-drawn
+          // from bare brushstrokes every time.
+          const ai = aiLayer.current?.hasImage && aiRef.current ? { canvas: aiRef.current, alpha: ART.feedbackAlpha } : undefined;
           const spec = eng.streamSnapshot;
-          eng.streamFrame(currentPrompt.current(), spec ? p.snapshot(spec.size, spec) : p.snapshot(ART.snapshotSize));
+          eng.streamFrame(currentPrompt.current(), spec ? p.snapshot(spec.size, { ...spec, ai }) : p.snapshot(ART.snapshotSize, { ai }));
         }
       }
 
@@ -234,6 +238,8 @@ export default function App() {
           mirror: mirrorOn.current,
           videoW: v?.videoWidth ?? 1280,
           videoH: v?.videoHeight ?? 720,
+          heard: [phrases.current.text, phrases.current.interim && `[${phrases.current.interim}]`].filter(Boolean).join(' '),
+          prompt: engineRef.current ? currentPrompt.current() : undefined,
         });
       }
     };

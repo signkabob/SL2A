@@ -92,7 +92,11 @@ export class GeminiEngine implements ArtEngine {
             {
               role: 'user',
               parts: [
-                { text: `Repaint this sketch as a finished artwork, keeping its composition and colours. ${prompt}` },
+                {
+                  text:
+                    'Create a finished painting. The attached image is only loose inspiration for colours and layout; ' +
+                    `the subject must be clearly visible and recognizable. Paint: ${prompt}`,
+                },
                 { inlineData: { mimeType, data } },
               ],
             },

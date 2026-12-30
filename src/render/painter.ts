@@ -134,11 +134,11 @@ export class Painter {
    * of 8), or with `square` squeezes the whole canvas into a square for models that
    * only output squares; the AI layer stretches the result back, so it stays aligned.
    */
-  snapshot(maxSide: number, opts: { square?: boolean; quality?: number } = {}): string {
+  snapshot(maxSide: number, opts: { square?: boolean; quality?: number; ai?: { canvas: HTMLCanvasElement; alpha: number } } = {}): string {
     const s = maxSide / Math.max(this.width, this.height, 1);
     const w = opts.square ? maxSide : Math.max(64, Math.round((this.width * s) / 8) * 8);
     const h = opts.square ? maxSide : Math.max(64, Math.round((this.height * s) / 8) * 8);
-    return this.composite(w, h).toDataURL('image/jpeg', opts.quality ?? 0.85);
+    return this.composite(w, h, opts.ai).toDataURL('image/jpeg', opts.quality ?? 0.85);
   }
 
   private composite(w: number, h: number, ai?: { canvas: HTMLCanvasElement; alpha: number }) {
