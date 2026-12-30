@@ -81,6 +81,8 @@ export interface SignSpeakOptions {
   stream: MediaStream;
   onTranscript: (u: TranscriptUpdate) => void;
   onStatus: (s: SemanticStatus) => void;
+  /** Diagnostics: one short line per server event (what arrived, never video). */
+  onLog?: (line: string) => void;
 }
 
 interface ApiErrorBody {
@@ -189,7 +191,7 @@ export class SignSpeakClient {
     events.onmessage = (e) => this.onEvent(e.data);
 
     // Audio section first (required by the server), but send no microphone.
-    pc.addTransceiver('audio', { direction: 'sendonly' });
+    pc.addTransceiver('audio'); // exactly as in the docs; no microphone track is attached
     // A clone of the camera track, downscaled for Sign-Speak without affecting MediaPipe.
     const cam = this.opts.stream.getVideoTracks()[0];
     if (!cam) throw new Error('no camera track');
@@ -252,6 +254,7 @@ export class SignSpeakClient {
     } catch {
       return;
     }
+    this.opts.onLog?.(describeEvent(ev));
     switch (ev.type) {
       case 'session.waiting':
         this.opts.onStatus({ kind: 'waiting', position: ev.queue_position ?? null });
@@ -304,6 +307,7 @@ export class SignSpeakClient {
   }
 
   private fail(message: string) {
+    this.opts.onLog?.(`error: ${message}`);
     this.teardown();
     this.opts.onStatus({ kind: 'error', message });
   }
@@ -330,5 +334,31 @@ export class SignSpeakClient {
     this.videoTrack?.stop();
     this.pc = null;
     this.events = null;
+  }
+}
+
+/** One readable diagnostics line for a server event. */
+function describeEvent(ev: Record<string, any>): string {
+  switch (ev.type) {
+    case 'slr.transcript.delta':
+    case 'slr.transcript.done': {
+      const segs: any[] = ev.segments ?? [];
+      const counts = ['final', 'finalizing', 'tentative'].map((k) => segs.filter((x) => (x.status ?? 'final') === k).length);
+      const text = String(ev.text ?? segs.map((x) => x.text).join(' ')).slice(0, 80);
+      return `${ev.type === 'slr.transcript.done' ? 'done' : 'delta'} "${text}"${ev.type === 'slr.transcript.delta' ? ` (final ${counts[0]}, settling ${counts[1]}, live ${counts[2]})` : ''}`;
+    }
+    case 'sign_activity_detection.activity':
+    case 'hotsign.activity':
+      return `activity: ${ev.state}`;
+    case 'session.waiting':
+      return `waiting (queue ${ev.queue_position ?? '?'})`;
+    case 'usage.update':
+      return `usage: ${Number(ev.usage?.input_seconds ?? 0).toFixed(1)} s recognised`;
+    case 'error':
+      return `${ev.fatal ? 'FATAL ' : ''}error ${ev.error?.code ?? ''}: ${ev.error?.message ?? ''}`;
+    case 'session.ended':
+      return `session ended (${ev.reason})`;
+    default:
+      return String(ev.type);
   }
 }

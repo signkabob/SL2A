@@ -19,6 +19,8 @@ export interface SettingsPanelProps {
   handsFree: boolean;
   onHandsFree: (v: boolean) => void;
   status: SemanticStatus;
+  /** Recent Sign-Speak server events. */
+  events: string[];
   // Art AI
   engine: EngineId;
   engines: EngineId[];
@@ -173,6 +175,12 @@ export function SettingsPanel(p: SettingsPanelProps) {
           Hands-free (auto-detect when you sign)
         </label>
         <p className="status">Status: <strong>{semText(p.status)}</strong></p>
+        {p.events.length > 0 && (
+          <details className="events">
+            <summary>Sign-Speak events ({p.events.length})</summary>
+            <pre>{p.events.join('\n')}</pre>
+          </details>
+        )}
       </details>
 
       <details open>

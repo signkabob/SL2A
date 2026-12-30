@@ -25,6 +25,8 @@ export interface DebugInfo {
   mirror: boolean;
   videoW: number;
   videoH: number;
+  /** Recent Sign-Speak server events. */
+  events?: string[];
   /** Locked words [+ interim words] from Sign-Speak. */
   heard?: string;
   /** The prompt the art engine currently receives. */
@@ -187,6 +189,7 @@ function drawPanel(ctx: CanvasRenderingContext2D, f: FrameFeatures | null, info:
     `semantic ${info.semanticStatus.kind}${info.semanticStatus.kind === 'error' ? ' (' + info.semanticStatus.message + ')' : ''}`,
     `   hue ${info.semantic.hueShift.toFixed(0)}°  valence ${n(info.semantic.valence)}  arousal ${info.semantic.arousal.toFixed(2)}  wash ${info.semantic.wash.toFixed(2)}`,
   );
+  for (const e of info.events ?? []) lines.push(...wrap(`ss      ${e}`, 84));
   lines.push(...wrap(`heard   ${info.heard || '-'}`, 84));
   if (info.prompt) lines.push(...wrap(`prompt  ${info.prompt}`, 84));
 

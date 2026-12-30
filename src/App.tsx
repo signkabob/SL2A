@@ -76,6 +76,12 @@ export default function App() {
   });
   const [handsFree, setHandsFree] = useState(() => loadPref<string>('handsFree', '1') === '1');
   const [caption, setCaption] = useState(false);
+  /** MediaPipe brushes on/off (off: only Sign-Speak + art AI shape the picture). */
+  const [brushes, setBrushes] = useState(() => loadPref<string>('brushes', '0') === '1');
+  /** Recent Sign-Speak server events, for diagnosing recognition. */
+  const [ssLog, setSsLog] = useState<string[]>([]);
+  const ssLogRef = useRef(ssLog);
+  ssLogRef.current = ssLog;
   const [captionText, setCaptionText] = useState({ text: '', interim: '', fresh: false });
   const [engine, setEngine] = useState<EngineId>(() => {
     const e = loadPref<EngineId>('engine', 'off');
@@ -98,6 +104,8 @@ export default function App() {
   debugOn.current = debug;
   mirrorOn.current = mirror;
   semStatusRef.current = semStatus;
+  const brushesRef = useRef(brushes);
+  brushesRef.current = brushes;
   const liveRef = useRef(live);
   liveRef.current = live;
   const settingsRef = useRef({ preset, enhance, geminiKey: keys.gemini.key, maxPerMin });
@@ -193,10 +201,13 @@ export default function App() {
       const p = painter.current;
       if (!p) return;
 
-      // 1. Local tracking (only on genuinely new video frames).
+      // 1. Local tracking (only on genuinely new video frames, and only while brushes
+      //    or the debug overlay need it: suspended otherwise).
       let fresh: FrameFeatures | null = null;
       const v = videoRef.current;
-      if (tracker.current && v && v.readyState >= 2 && v.currentTime !== lastVideoTime) {
+      const tracking = brushesRef.current || debugOn.current;
+      if (!tracking) latest.current = null;
+      if (tracking && tracker.current && v && v.readyState >= 2 && v.currentTime !== lastVideoTime) {
         lastVideoTime = v.currentTime;
         const raw = tracker.current.detect(v, now);
         if (raw) {
@@ -212,7 +223,7 @@ export default function App() {
       // 3. Paint.
       // Brushes paint only during a video session; between sessions the painting is
       // held as it is (no new strokes, no fading) so it can be saved.
-      if (liveRef.current) p.frame(fresh, modulator.current.state, modulator.current.takeMotifs(), dt);
+      if (liveRef.current) p.frame(brushesRef.current ? fresh : null, modulator.current.state, modulator.current.takeMotifs(), dt);
       else p.hold(modulator.current.state);
 
       // 4. Art AI: crossfade, and stream the painting to a realtime engine.
@@ -243,6 +254,7 @@ export default function App() {
           mirror: mirrorOn.current,
           videoW: v?.videoWidth ?? 1280,
           videoH: v?.videoHeight ?? 720,
+          events: ssLogRef.current.slice(-6),
           heard: [phrases.current.text, phrases.current.interim && `[${phrases.current.interim}]`].filter(Boolean).join(' '),
           prompt: engineRef.current ? currentPrompt.current() : undefined,
         });
@@ -331,7 +343,12 @@ export default function App() {
         setSemStatus(s);
         modulator.current.setActive(s.kind === 'streaming');
       },
+      onLog: (line) => {
+        const t = new Date().toLocaleTimeString([], { minute: '2-digit', second: '2-digit' });
+        setSsLog((l) => [...l.slice(-11), `${t}  ${line}`]);
+      },
     });
+    setSsLog([]);
     client.start();
     return () => client.stop();
   }, [live, keys.signspeak.key, model, handsFree]);
@@ -457,6 +474,11 @@ export default function App() {
           onSettings={setSettingsOpen}
           semanticStatus={semStatus}
           caption={caption}
+          brushes={brushes}
+          onBrushes={(v) => {
+            savePref('brushes', v ? '1' : '0');
+            setBrushes(v);
+          }}
           onCaption={setCaption}
           artLabel={artChip(engine, artStatus)}
           live={live}
@@ -503,6 +525,7 @@ export default function App() {
             setHandsFree(v);
           }}
           status={semStatus}
+          events={ssLog}
           engine={engine}
           engines={ENGINES}
           onEngine={(e) => {

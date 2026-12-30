@@ -20,6 +20,8 @@ export interface ControlBarProps {
   semanticStatus: SemanticStatus;
   caption: boolean;
   onCaption: (v: boolean) => void;
+  brushes: boolean;
+  onBrushes: (v: boolean) => void;
   artLabel: { text: string; cls: string } | null;
   /** A video session (paid cloud services) is running. */
   live: boolean;
@@ -103,6 +105,9 @@ export function ControlBar(p: ControlBarProps) {
         Debug
       </button>
 
+      <button className={p.brushes ? 'on' : ''} aria-pressed={p.brushes} onClick={() => p.onBrushes(!p.brushes)} title="Paint brushstrokes from your hand movement (MediaPipe). Off: only the art AI paints">
+        Brushes
+      </button>
       <button className={p.caption ? 'on' : ''} aria-pressed={p.caption} onClick={() => p.onCaption(!p.caption)} title="Show what was recognised as a caption">
         CC
       </button>

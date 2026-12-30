@@ -115,3 +115,8 @@ select option { background: #1c1a24; }
 .live-btn { font-weight: 600; }
 .live-btn.is-live { color: #fff; background: #c8324a; border-color: #ff6b81; font-variant-numeric: tabular-nums; }
 .live-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+/* Sign-Speak event log */
+.settings details.events { border-top: none; margin-top: 4px; padding-top: 0; }
+.settings details.events summary { font-weight: 400; font-size: 12px; color: var(--muted); }
+.settings details.events pre { font-size: 11px; line-height: 1.4; white-space: pre-wrap; max-height: 180px; overflow: auto; margin: 6px 0 0; color: #cfe; }

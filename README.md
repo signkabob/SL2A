@@ -170,6 +170,7 @@ npm run preview    # serve dist/ at http://localhost:4173/SL2A/
 | **Mirror** | Selfie view: your right hand paints on the right |
 | **Ghost** | Show a faint webcam image behind the paint |
 | **Debug** (or `D`) | Skeletons, torso axes, signing-zone boxes, palm-to-canvas crosshairs and live feature values |
+| **Brushes** | Paint brushstrokes from hand movement (MediaPipe). Off by default: hand tracking is suspended and only the art AI paints, from what you sign |
 | **CC** | Optional caption of what Sign-Speak recognised (off by default) |
 | **AI & keys** | Sign-Speak, fal.ai and Gemini keys; art engine, AI-layer opacity, cost cap, *Generate now* |
 | **Debug → Inject** | With Debug on, type a phrase to feed it through the pipeline as if it were signed |
@@ -189,6 +190,7 @@ Without keys the app runs in **Local-Only MediaPipe Mode**, which is fully funct
   2. A WebRTC call is opened with `POST /v1/realtime/calls`, sending a 640×480 copy of the camera video (no audio).
   3. Transcript events arrive on the `sign-speak-events` data channel; final segments become the locked phrase.
 - The chip in the toolbar shows `connecting`, `queued`, `live` or the exact error (e.g. `HTTP 401 invalid_api_key`, `insufficient_credits`).
+- **Sign-Speak events** (under the status in AI & keys, and in the Debug overlay) lists what the server sends back: `activity: signing/idle` from Sign Activity Detection, each transcript `delta`/`done` with its text, `usage`, and any error, including non-fatal ones. If you sign and see no `activity: signing`, Sign Activity Detection isn't seeing you sign toward the camera: untick *Hands-free*.
 
 ### 2. Art AI: fal.ai or Gemini
 
