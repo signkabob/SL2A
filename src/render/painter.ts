@@ -129,15 +129,16 @@ export class Painter {
   }
 
   /**
-   * Small JPEG of the painting (paper + paint, NEVER the webcam),
-   * sent to the art AI. Keeps the canvas aspect ratio, longest side `maxSide`, sides
-   * rounded to multiples of 8 as diffusion models expect.
+   * Small JPEG of the painting (paper + paint, NEVER the webcam), sent to the art AI.
+   * Keeps the canvas aspect ratio (longest side `maxSide`, sides rounded to multiples
+   * of 8), or with `square` squeezes the whole canvas into a square for models that
+   * only output squares; the AI layer stretches the result back, so it stays aligned.
    */
-  snapshot(maxSide: number): string {
+  snapshot(maxSide: number, opts: { square?: boolean; quality?: number } = {}): string {
     const s = maxSide / Math.max(this.width, this.height, 1);
-    const w = Math.max(64, Math.round((this.width * s) / 8) * 8);
-    const h = Math.max(64, Math.round((this.height * s) / 8) * 8);
-    return this.composite(w, h).toDataURL('image/jpeg', 0.85);
+    const w = opts.square ? maxSide : Math.max(64, Math.round((this.width * s) / 8) * 8);
+    const h = opts.square ? maxSide : Math.max(64, Math.round((this.height * s) / 8) * 8);
+    return this.composite(w, h).toDataURL('image/jpeg', opts.quality ?? 0.85);
   }
 
   private composite(w: number, h: number, ai?: { canvas: HTMLCanvasElement; alpha: number }) {

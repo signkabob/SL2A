@@ -193,7 +193,7 @@ Without keys the app runs in **Local-Only MediaPipe Mode**, which is fully funct
 
 | Engine | What it does | Key |
 |---|---|---|
-| **fal.ai realtime** | Re-paints a 512 px snapshot of your painting ~2–3 times a second over a WebSocket (`fal-ai/fast-lcm-diffusion/image-to-image`, configurable in `ART` in `src/config.ts`). Your strokes steer composition and colour; what you sign steers the content. Falls back to one image per phrase if realtime is unavailable. | [fal.ai/dashboard/keys](https://fal.ai/dashboard/keys) |
+| **fal.ai realtime** | Re-paints a 704 px snapshot of your painting ~2–3 times a second over a WebSocket with [FLUX.2 [klein] realtime](https://fal.ai/models/fal-ai/flux-2/klein/realtime) (`fal-ai/flux-2/klein/realtime`, configurable in `ART` in `src/config.ts`). Your strokes steer composition and colour; what you sign steers the content. If realtime is unavailable it falls back to one image per phrase with `fal-ai/flux/dev/image-to-image`. | [fal.ai/dashboard/keys](https://fal.ai/dashboard/keys) |
 | **Gemini** | One new painting per locked phrase (a few seconds each) with `gemini-3.1-flash-image`, falling back to `gemini-2.5-flash-image`. | [Google AI Studio](https://aistudio.google.com/apikey) |
 
 *Enhance prompts with Gemini text* (needs a Gemini key) rewrites ASL gloss such as "ME LOVE OCEAN" into a vivid scene before it is painted. Prompts always end with "no text, no letters", so words are not painted into the image.

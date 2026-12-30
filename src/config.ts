@@ -95,15 +95,21 @@ export const SIGN_SPEAK = {
 /** Art AI (fal.ai / Gemini) settings. Model ids are editable in the settings panel. */
 export const ART = {
   fal: {
-    /** Realtime image-to-image endpoint (WebSocket). */
-    realtimeEndpoint: 'fal-ai/fast-lcm-diffusion/image-to-image',
-    /** Used over REST when the realtime connection is unavailable. */
-    restEndpoint: 'fal-ai/fast-lcm-diffusion/image-to-image',
+    /**
+     * Realtime image edit over WebSocket (FLUX.2 [klein] realtime). Takes a base64
+     * JPEG data URI (fal recommends 704x704 at 50% quality) and returns raw JPEG bytes.
+     * https://fal.ai/models/fal-ai/flux-2/klein/realtime
+     */
+    realtimeEndpoint: 'fal-ai/flux-2/klein/realtime',
+    realtimeSnapshot: { size: 704, square: true, quality: 0.5 },
+    realtimeSteps: 3,
+    /** Used over the queue API when realtime is unavailable (returns an image URL). */
+    restEndpoint: 'fal-ai/flux/dev/image-to-image',
     /** Minimum ms between realtime frames. */
     intervalMs: 350,
-    /** How much the AI may depart from the painting (0 = copy, 1 = ignore). */
-    strength: 0.7,
-    steps: 4,
+    /** REST image-to-image: how much the AI may depart from the painting (0 = copy, 1 = ignore). */
+    strength: 0.75,
+    steps: 12,
   },
   gemini: {
     /** Tried in order; the first one the key can use is kept. */

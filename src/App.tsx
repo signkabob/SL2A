@@ -214,7 +214,8 @@ export default function App() {
         const moving = (latest.current?.energy ?? 0) > 0.05 || now - phraseRef.current.changedAt < 3000 || !aiLayer.current?.hasImage;
         if (moving && now - lastStream > interval) {
           lastStream = now;
-          eng.streamFrame(currentPrompt.current(), p.snapshot(ART.snapshotSize));
+          const spec = eng.streamSnapshot;
+          eng.streamFrame(currentPrompt.current(), spec ? p.snapshot(spec.size, spec) : p.snapshot(ART.snapshotSize));
         }
       }
 

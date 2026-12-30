@@ -1,5 +1,11 @@
 /** Shared types for the art-AI layer. */
 
+export interface SnapshotSpec {
+  size: number;
+  square: boolean;
+  quality: number;
+}
+
 export type EngineId = 'off' | 'fal' | 'gemini' | 'mock';
 
 export type ArtStatus =
@@ -18,6 +24,8 @@ export interface ArtCallbacks {
 export interface ArtEngine {
   /** Can take a continuous stream of frames (fal realtime). */
   readonly realtime: boolean;
+  /** Snapshot format for streamFrame (defaults to ART.snapshotSize at the canvas aspect). */
+  readonly streamSnapshot?: SnapshotSpec;
   /** Continuous mode: latest prompt + painting snapshot. Ignored by non-realtime engines. */
   streamFrame(prompt: string, image: string): void;
   /** One image for a newly locked phrase (or "Generate now"). */

@@ -1,19 +1,19 @@
 /**
  * fal.ai engine.
  *
- *  realtime  fal.realtime.connect(<LCM image-to-image app>): a WebSocket that takes a
- *            snapshot of the PAINTING (never the webcam) plus the prompt a few times a
- *            second and returns a re-imagined frame within a few hundred ms. Your
+ *  realtime  fal.realtime.connect('fal-ai/flux-2/klein/realtime'): a WebSocket that takes
+ *            a snapshot of the PAINTING (never the webcam) plus an edit instruction a few
+ *            times a second and returns a re-imagined frame as raw JPEG bytes. Your
  *            strokes steer composition and colour; your signed words steer content.
- *  fallback  if realtime fails (blocked socket, unsupported app), each locked phrase
- *            is sent once through the queue API instead.
+ *  fallback  if realtime fails, each locked phrase is sent once through the queue API
+ *            ('fal-ai/flux/dev/image-to-image', which returns an image URL).
  *
  * The key is used directly from the browser, as the user chose (BYOK). fal advises a
  * server proxy for production; this app has no server, so keep a spending limit on the key.
  */
 
 import { ART } from '../config';
-import { errorText, RateLimiter, type ArtCallbacks, type ArtEngine } from './types';
+import { errorText, RateLimiter, type ArtCallbacks, type ArtEngine, type SnapshotSpec } from './types';
 
 type FalClient = Awaited<ReturnType<typeof loadFal>>;
 async function loadFal(key: string) {
@@ -21,12 +21,18 @@ async function loadFal(key: string) {
   return createFalClient({ credentials: key, suppressLocalCredentialsWarning: true });
 }
 
+/** Queue API output: hosted image URLs. */
 interface FalImageOutput {
   images?: { url: string }[];
+}
+/** Realtime output: raw image bytes (decoded from msgpack as Uint8Array). */
+interface FalRealtimeOutput {
+  images?: { content?: Uint8Array; content_type?: string }[];
 }
 
 export class FalEngine implements ArtEngine {
   realtime = true;
+  readonly streamSnapshot: SnapshotSpec = ART.fal.realtimeSnapshot;
   private client: FalClient | null = null;
   private conn: { send(input: unknown): void; close(): void } | null = null;
   private closed = false;
@@ -54,10 +60,13 @@ export class FalEngine implements ArtEngine {
     if (!this.client) return;
     this.conn = this.client.realtime.connect(ART.fal.realtimeEndpoint, {
       throttleInterval: 0,
-      onResult: (r: FalImageOutput) => {
+      onResult: (r: FalRealtimeOutput) => {
         this.inFlight = false;
-        const url = r.images?.[0]?.url;
-        if (url) this.cb.onImage(url, true);
+        const img = r.images?.[r.images.length - 1];
+        if (!img?.content || this.closed) return;
+        const bytes = new Uint8Array(img.content); // copy into a plain ArrayBuffer for Blob
+        const url = URL.createObjectURL(new Blob([bytes], { type: img.content_type ?? 'image/jpeg' }));
+        this.cb.onImage(url, true);
       },
       onError: (err) => {
         this.inFlight = false;
@@ -70,15 +79,25 @@ export class FalEngine implements ArtEngine {
     });
   }
 
-  private input(prompt: string, image: string) {
+  /** Realtime klein is an edit model: it takes an instruction, not a description. */
+  private realtimeInput(prompt: string, image: string) {
+    return {
+      prompt: `Turn this into ${prompt}`,
+      image_url: image,
+      num_inference_steps: ART.fal.realtimeSteps,
+      image_size: 'square',
+      seed: this.seed,
+    };
+  }
+
+  private restInput(prompt: string, image: string) {
     return {
       prompt,
       image_url: image,
       strength: ART.fal.strength,
       num_inference_steps: ART.fal.steps,
       seed: this.seed,
-      sync_mode: true,
-      enable_safety_checks: true,
+      enable_safety_checker: true,
     };
   }
 
@@ -90,7 +109,7 @@ export class FalEngine implements ArtEngine {
     if (!this.limiter.take(now)) return;
     this.inFlight = true;
     this.sentAt = now;
-    this.conn.send(this.input(prompt, image));
+    this.conn.send(this.realtimeInput(prompt, image));
   }
 
   phrase(prompt: string, image: string): void {
@@ -103,7 +122,7 @@ export class FalEngine implements ArtEngine {
     if (!this.client || !this.limiter.take()) return;
     this.cb.onStatus({ kind: 'working' });
     this.client
-      .subscribe(ART.fal.restEndpoint, { input: this.input(prompt, image) })
+      .subscribe(ART.fal.restEndpoint, { input: this.restInput(prompt, image) })
       .then((res) => {
         const url = (res.data as FalImageOutput).images?.[0]?.url;
         if (url && !this.closed) this.cb.onImage(url, false);

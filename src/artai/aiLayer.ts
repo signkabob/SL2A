@@ -42,6 +42,12 @@ export class AiLayer {
       this.dirty = true;
     };
     img.onerror = () => console.warn('[ai layer] could not load image');
+    // Blob URLs (raw bytes from realtime engines) are freed once loaded or failed.
+    if (url.startsWith('blob:')) {
+      const free = () => URL.revokeObjectURL(url);
+      img.addEventListener('load', free);
+      img.addEventListener('error', free);
+    }
     img.src = url;
   }
 
