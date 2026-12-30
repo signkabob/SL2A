@@ -162,7 +162,7 @@ npm run preview    # serve dist/ at http://localhost:4173/SL2A/
 
 | Control | Action |
 |---|---|
-| **● Start video** | Starts a video session: Sign-Speak recognition and the art AI run for **at most 60 seconds**, then stop by themselves (press **■ Stop** to end early). Nothing is sent or charged outside a session |
+| **● Start video** | Starts a session of **at most 60 seconds** (press **■ Stop** to end early). Brushes paint, and Sign-Speak recognition and the art AI run, only during a session. Between sessions the painting is held as it is, ready for **Save PNG**, and nothing is sent or charged |
 | **Clear** (or `C`) | Wipe the painting |
 | **Save PNG** | Download the painting (paper + AI layer + paint, no UI) |
 | **Style** | Watercolor Wash · Impasto Oil · Ink Ribbon |

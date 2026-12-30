@@ -115,6 +115,18 @@ export class Painter {
     this.trails = { left: null, right: null };
   }
 
+  /** Ends every stroke in progress and drops loose particles, for a clean new take. */
+  breakStrokes() {
+    this.trails = { left: null, right: null };
+    this.particles = [];
+    this.blooms = [];
+  }
+
+  /** Between sessions: redraw only the paper; the painting is held (no strokes, no fading). */
+  hold(sem: SemanticState) {
+    this.drawBackground(sem);
+  }
+
   clear() {
     this.paintCtx.clearRect(0, 0, this.width, this.height);
     this.particles = [];

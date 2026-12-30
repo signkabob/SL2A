@@ -98,6 +98,8 @@ export default function App() {
   debugOn.current = debug;
   mirrorOn.current = mirror;
   semStatusRef.current = semStatus;
+  const liveRef = useRef(live);
+  liveRef.current = live;
   const settingsRef = useRef({ preset, enhance, geminiKey: keys.gemini.key, maxPerMin });
   settingsRef.current = { preset, enhance, geminiKey: keys.gemini.key, maxPerMin };
 
@@ -208,7 +210,10 @@ export default function App() {
       modulator.current.update(dt, now);
 
       // 3. Paint.
-      p.frame(fresh, modulator.current.state, modulator.current.takeMotifs(), dt);
+      // Brushes paint only during a video session; between sessions the painting is
+      // held as it is (no new strokes, no fading) so it can be saved.
+      if (liveRef.current) p.frame(fresh, modulator.current.state, modulator.current.takeMotifs(), dt);
+      else p.hold(modulator.current.state);
 
       // 4. Art AI: crossfade, and stream the painting to a realtime engine.
       aiLayer.current?.update(dt);
@@ -300,6 +305,7 @@ export default function App() {
   }, [liveUntil]);
 
   const toggleLive = useCallback(() => {
+    painter.current?.breakStrokes();
     setLiveUntil((u) => (u === null ? Date.now() + SESSION.maxSeconds * 1000 : null));
   }, []);
 
@@ -415,7 +421,8 @@ export default function App() {
           <h1>SL2A</h1>
           <p className="tagline">Sign, and watch it become paint.</p>
           <p className="muted">
-            Your hands, body and face are tracked <strong>locally in your browser</strong>. Where you sign, how fast,
+            Your hands, body and face are tracked <strong>locally in your browser</strong>. Press{' '}
+            <strong>● Start video</strong> to paint for up to {SESSION.maxSeconds} seconds: where you sign, how fast,
             how tense your hands are and your facial expression shape every brushstroke. Add a Sign-Speak key and an
             art AI (fal.ai or Gemini) under <em>AI &amp; keys</em> and what you sign becomes the subject of the painting.
           </p>

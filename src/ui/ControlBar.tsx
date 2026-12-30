@@ -58,11 +58,10 @@ export function ControlBar(p: ControlBarProps) {
         className={`live-btn ${p.live ? 'is-live' : ''}`}
         aria-pressed={p.live}
         onClick={p.onLive}
-        disabled={!p.live && !p.cloudReady}
         title={
           p.cloudReady
-            ? `Send video to Sign-Speak and run the art AI for up to ${SESSION.maxSeconds} seconds`
-            : 'Add a Sign-Speak key or choose an art engine under AI & keys first'
+            ? `Paint, recognise signs with Sign-Speak and run the art AI for up to ${SESSION.maxSeconds} seconds`
+            : `Paint for up to ${SESSION.maxSeconds} seconds (add keys under AI & keys for sign recognition and AI art)`
         }
       >
         {p.live ? `■ Stop ${Math.floor(p.remaining / 60)}:${String(p.remaining % 60).padStart(2, '0')}` : '● Start video'}
