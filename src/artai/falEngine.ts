@@ -13,12 +13,26 @@
  */
 
 import { ART } from '../config';
+import type { Auth } from '../semantic/shared';
 import { errorText, RateLimiter, type ArtCallbacks, type ArtEngine, type SnapshotSpec } from './types';
 
 type FalClient = Awaited<ReturnType<typeof loadFal>>;
-async function loadFal(key: string) {
+async function loadFal(auth: Auth) {
   const { createFalClient } = await import('@fal-ai/client');
-  return createFalClient({ credentials: key, suppressLocalCredentialsWarning: true });
+  if (auth.kind === 'own') return createFalClient({ credentials: auth.key, suppressLocalCredentialsWarning: true });
+  // Shared access: queue requests go through the SL2A proxy (fal's proxy protocol), with the ticket.
+  return createFalClient({
+    proxyUrl: `${auth.proxy}/fal/proxy`,
+    requestMiddleware: async (req) => ({ ...req, headers: { ...(req.headers ?? {}), 'X-SL2A-Ticket': auth.ticket } }),
+  });
+}
+
+/** Shared access: a short-lived realtime token for the one image app, from the SL2A proxy. */
+async function sharedToken(auth: Extract<Auth, { kind: 'shared' }>): Promise<string> {
+  const r = await fetch(`${auth.proxy}/fal/token`, { method: 'POST', headers: { 'X-SL2A-Ticket': auth.ticket } });
+  const body = await r.json().catch(() => null);
+  if (!r.ok || typeof body !== 'string') throw new Error(`shared fal token: ${body?.error ?? `HTTP ${r.status}`}`);
+  return body;
 }
 
 /** Queue API output: hosted image URLs. */
@@ -44,12 +58,12 @@ export class FalEngine implements ArtEngine {
   private seed = Math.floor(Math.random() * 1e9);
 
   constructor(
-    key: string,
+    private auth: Auth,
     private limiter: RateLimiter,
     private cb: ArtCallbacks,
   ) {
     cb.onStatus({ kind: 'working' });
-    this.ready = loadFal(key);
+    this.ready = loadFal(auth);
     this.ready
       .then((client) => {
         if (this.closed) return;
@@ -62,8 +76,11 @@ export class FalEngine implements ArtEngine {
 
   private connect() {
     if (!this.client) return;
+    const auth = this.auth;
     this.conn = this.client.realtime.connect(ART.fal.realtimeEndpoint, {
       throttleInterval: 0,
+      // Shared access: a short-lived token from the SL2A proxy (own key: the client mints one itself).
+      ...(auth.kind === 'shared' ? { tokenProvider: () => sharedToken(auth), tokenExpirationSeconds: 120 } : {}),
       onResult: (r: FalRealtimeOutput) => {
         this.inFlight = false;
         const img = r.images?.[r.images.length - 1];

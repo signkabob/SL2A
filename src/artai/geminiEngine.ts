@@ -5,16 +5,23 @@
  * Also offers `enhance()`: a cheap text model that rewrites ASL gloss into a scene.
  */
 
+import { authId, type Auth } from '../semantic/shared';
 import { ART } from '../config';
 import { errorText, RateLimiter, type ArtCallbacks, type ArtEngine } from './types';
 
 type GenAI = import('@google/genai').GoogleGenAI;
 const clients = new Map<string, Promise<GenAI>>();
-function client(key: string): Promise<GenAI> {
-  let c = clients.get(key);
+function client(auth: Auth): Promise<GenAI> {
+  const id = authId(auth);
+  let c = clients.get(id);
   if (!c) {
-    c = import('@google/genai').then(({ GoogleGenAI }) => new GoogleGenAI({ apiKey: key }));
-    clients.set(key, c);
+    c = import('@google/genai').then(({ GoogleGenAI }) =>
+      auth.kind === 'own'
+        ? new GoogleGenAI({ apiKey: auth.key })
+        : // Shared access: through the SL2A proxy, which adds the real key; the ticket pays for the call.
+          new GoogleGenAI({ apiKey: 'shared', httpOptions: { baseUrl: `${auth.proxy}/gemini/`, headers: { 'X-SL2A-Ticket': auth.ticket } } }),
+    );
+    clients.set(id, c);
   }
   return c;
 }
@@ -34,7 +41,7 @@ export class GeminiEngine implements ArtEngine {
   private timer: number | null = null;
 
   constructor(
-    private key: string,
+    private auth: Auth,
     private limiter: RateLimiter,
     private cb: ArtCallbacks,
   ) {
@@ -81,7 +88,7 @@ export class GeminiEngine implements ArtEngine {
   }
 
   private async generate(prompt: string, image: string): Promise<string | null> {
-    const ai = await client(this.key);
+    const ai = await client(this.auth);
     const [, mimeType = 'image/jpeg', data = ''] = /^data:([^;]+);base64,(.*)$/.exec(image) ?? [];
     for (; this.modelIdx < ART.gemini.imageModels.length; this.modelIdx++) {
       const model = ART.gemini.imageModels[this.modelIdx];
@@ -147,9 +154,9 @@ export class GeminiEngine implements ArtEngine {
 }
 
 /** Gemini text model: ASL gloss -> one-line scene description. Returns null on any failure. */
-export async function enhanceWithGemini(key: string, instruction: string, maxChars = 300): Promise<string | null> {
+export async function enhanceWithGemini(auth: Auth, instruction: string, maxChars = 300): Promise<string | null> {
   try {
-    const ai = await client(key);
+    const ai = await client(auth);
     for (const model of ART.gemini.textModels) {
       try {
         const res = await ai.models.generateContent({ model, contents: instruction });

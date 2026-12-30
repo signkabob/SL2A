@@ -3,6 +3,7 @@ import { SESSION, SIGN_SPEAK } from '../config';
 import type { ArtStatus, EngineId } from '../artai/types';
 import { signSpeakKeyKind, type KeySource, type Provider } from '../semantic/apiKey';
 import type { SemanticStatus } from '../semantic/signSpeakClient';
+import type { SharedAvailability } from '../semantic/shared';
 
 export interface KeyInfo {
   source: KeySource;
@@ -11,6 +12,8 @@ export interface KeyInfo {
 
 export interface SettingsPanelProps {
   keys: Record<Provider, KeyInfo>;
+  /** What the SL2A proxy offers without a key (null: no shared access). */
+  shared: SharedAvailability | null;
   onSaveKey: (p: Provider, key: string, remember: boolean) => void;
   onForgetKey: (p: Provider) => void;
   // Sign-Speak
@@ -141,6 +144,14 @@ export function SettingsPanel(p: SettingsPanelProps) {
         Nothing is sent or charged until you press <strong>● Start video</strong>. Each session stops by itself
         after {SESSION.maxSeconds} seconds.
       </p>
+      {p.shared && (p.shared.signspeak || p.shared.fal || p.shared.gemini) && (
+        <p className="shared-note">
+          <strong>Free shared access</strong> is on for{' '}
+          {[p.shared.signspeak && 'Sign-Speak', p.shared.fal && 'fal.ai', p.shared.gemini && 'Gemini'].filter(Boolean).join(', ')}: no key
+          needed{p.shared.perHour ? `, up to ${p.shared.perHour} recordings per hour` : ''}. SL2A's keys stay on its server; this page
+          only gets a one-recording pass. A key you add below is used instead.
+        </p>
+      )}
       <p className="warn">
         Keys stay in your browser and are sent only to that provider's API. Only Sign-Speak receives
         camera video (no audio). The art AI receives small snapshots of the <em>painting</em>, never the camera.
@@ -185,7 +196,7 @@ export function SettingsPanel(p: SettingsPanelProps) {
           <pre>
             {p.events.length
               ? p.events.join('\n')
-              : !ss.key
+              : !ss.key && !p.shared?.signspeak
                 ? 'No Sign-Speak key set: add one above.'
                 : p.live
                   ? 'Nothing yet.'

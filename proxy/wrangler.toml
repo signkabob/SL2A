@@ -1,0 +1,20 @@
+# SL2A shared-access proxy. Deployed by .github/workflows/proxy.yml (or `npx wrangler deploy` here).
+# Secrets are NOT in this file: they are set as encrypted Worker secrets (see README, "Shared access").
+name = "sl2a-proxy"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+[vars]
+# Sites allowed to use the proxy (comma-separated, exact origins).
+ALLOWED_ORIGINS = "https://signkabob.github.io"
+# Shared recordings per visitor (hashed IP) per hour, and for everyone per UTC day.
+RECORDINGS_PER_HOUR = "6"
+RECORDINGS_PER_DAY = "150"
+
+[[durable_objects.bindings]]
+name = "LIMITER"
+class_name = "Limiter"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Limiter"]

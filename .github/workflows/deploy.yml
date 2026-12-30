@@ -28,10 +28,23 @@ jobs:
           cache: npm
 
       # postinstall copies the MediaPipe WASM runtime into public/
+      # NO API key is ever injected here. Only two PUBLIC values (repo Settings ->
+      # Secrets and variables -> Actions -> Variables), both optional:
+      #   SL2A_PROXY_URL      URL of the shared-access proxy (proxy/, a Cloudflare Worker)
+      #   TURNSTILE_SITE_KEY  Cloudflare Turnstile site key for its bot check
+      # Without them the app is bring-your-own-key only.
       - name: Install and build
         run: npm ci && npm run build
-        # NOTE: no API key is injected here on purpose. Visitors bring their own
-        # Sign-Speak PUBLIC key via the in-app settings panel.
+        env:
+          VITE_SHARED_PROXY_URL: ${{ vars.SL2A_PROXY_URL }}
+          VITE_TURNSTILE_SITE_KEY: ${{ vars.TURNSTILE_SITE_KEY }}
+
+      # Safety net: refuse to publish if a server-side key ever ends up in the bundle.
+      - name: Check the bundle for leaked keys
+        run: |
+          if grep -rEl 's8k_(sk|admin)_[A-Za-z0-9]{16,}|AIza[0-9A-Za-z_-]{35}' dist; then
+            echo "::error::A secret key pattern was found in dist/. Not publishing."; exit 1
+          fi
 
       - uses: actions/configure-pages@v5
 

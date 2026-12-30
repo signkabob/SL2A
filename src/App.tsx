@@ -22,6 +22,7 @@ import { RateLimiter, type ArtEngine, type ArtStatus, type EngineId } from './ar
 import { PhraseBuffer } from './semantic/phraseBuffer';
 import { SessionSummary, type SessionDescription } from './tracking/sessionSummary';
 import { PlacementTracker, describeLabel } from './tracking/placement';
+import { SHARED_PROXY_URL, authId, fetchSharedAvailability, requestTicket, type Auth, type SharedAvailability } from './semantic/shared';
 import { composeInstruction, plainLayout, type SignedPhrase } from './artai/sceneComposer';
 import { computeMood } from './render/palette';
 import { Caption } from './ui/Caption';
@@ -128,6 +129,28 @@ export default function App() {
   const live = phase.kind === 'running' && liveUntil !== null;
   const [semStatus, setSemStatus] = useState<SemanticStatus>({ kind: 'off' });
 
+  // ---- Shared access (keys on the SL2A proxy; a visitor's own key wins) ----
+  const [sharedAvail, setSharedAvail] = useState<SharedAvailability | null>(null);
+  /** Ticket of the current/last recording (shared access only). */
+  const [ticket, setTicket] = useState<string | null>(null);
+  const [starting, setStarting] = useState(false);
+  const [notice, setNotice] = useState('');
+  const usesShared = (p: 'signspeak' | 'fal' | 'gemini') => !keys[p].key && !!sharedAvail?.[p];
+  const authFor = (p: 'signspeak' | 'fal' | 'gemini'): Auth | null =>
+    keys[p].key ? { kind: 'own', key: keys[p].key } : usesShared(p) && ticket ? { kind: 'shared', proxy: SHARED_PROXY_URL, ticket } : null;
+  const ssAuth = authFor('signspeak');
+  const falAuth = authFor('fal');
+  const gemAuth = authFor('gemini');
+  const ssAuthRef = useRef(ssAuth);
+  ssAuthRef.current = ssAuth;
+  /** Does starting a recording now need a shared-access ticket? */
+  const needsTicket = useRef<() => boolean>(() => false);
+  needsTicket.current = () =>
+    usesShared('signspeak') ||
+    (engine === 'fal' && usesShared('fal')) ||
+    (engine === 'gemini' && usesShared('gemini')) ||
+    (enhance && engine !== 'off' && usesShared('gemini'));
+
   // Mirror UI state into refs read by the frame loop.
   const debugOn = useRef(debug);
   const mirrorOn = useRef(mirror);
@@ -137,8 +160,8 @@ export default function App() {
   semStatusRef.current = semStatus;
   const liveRef = useRef(live);
   liveRef.current = live;
-  const settingsRef = useRef({ preset, enhance, geminiKey: keys.gemini.key, maxPerMin });
-  settingsRef.current = { preset, enhance, geminiKey: keys.gemini.key, maxPerMin };
+  const settingsRef = useRef({ preset, enhance, gemAuth, maxPerMin });
+  settingsRef.current = { preset, enhance, gemAuth, maxPerMin };
 
   /** Prompt for the current phrase, style and facial mood. */
   const currentPrompt = useRef(() =>
@@ -195,9 +218,9 @@ export default function App() {
       if (!engineRef.current) captionForImage.current(id);
       const ph = { id, text: phrase, scene: undefined as string | undefined, changedAt: performance.now() };
       phraseRef.current = ph;
-      const { enhance: enh, geminiKey } = settingsRef.current;
-      if (enh && geminiKey && engineRef.current) {
-        enhanceWithGemini(geminiKey, enhancerInstruction(phrase)).then((scene) => {
+      const { enhance: enh, gemAuth: ga } = settingsRef.current;
+      if (enh && ga && engineRef.current) {
+        enhanceWithGemini(ga, enhancerInstruction(phrase)).then((scene) => {
           if (phraseRef.current !== ph) return; // a newer phrase arrived meanwhile
           ph.scene = scene ?? undefined;
           generate.current();
@@ -207,6 +230,18 @@ export default function App() {
       }
     });
   }
+
+  // ---- Shared access: what the SL2A proxy offers ----------------------------
+  useEffect(() => {
+    fetchSharedAvailability().then((h) => {
+      if (!h) return;
+      setSharedAvail(h);
+      // First visit (nothing chosen yet): use the shared art engine and scene composer.
+      if (h.fal && !loadPref<string>('engine', '')) setEngine('fal');
+      else if (h.gemini && !loadPref<string>('engine', '')) setEngine('gemini');
+      if (h.gemini && !loadPref<string>('enhance', '')) setEnhance(true);
+    });
+  }, []);
 
   // ---- Painter lifetime + resize -----------------------------------------
   useEffect(() => {
@@ -379,12 +414,35 @@ export default function App() {
     return () => window.clearInterval(t);
   }, [liveUntil]);
 
-  const toggleLive = useCallback(() => {
+  const startingRef = useRef(false);
+  const noticeTimer = useRef(0);
+  const showNotice = useRef((msg: string) => {
+    setNotice(msg);
+    window.clearTimeout(noticeTimer.current);
+    noticeTimer.current = window.setTimeout(() => setNotice(''), 10_000);
+  });
+  const toggleLive = useCallback(async () => {
     if (liveRef.current) {
       setLiveUntil(null);
       setFinalizing(true);
       return;
     }
+    if (startingRef.current) return;
+    // Shared access: one ticket per recording (bot check + per-visitor and daily limits).
+    let t: string | null = null;
+    if (needsTicket.current()) {
+      startingRef.current = true;
+      setStarting(true);
+      const r = await requestTicket();
+      startingRef.current = false;
+      setStarting(false);
+      if ('error' in r) {
+        showNotice.current(r.error);
+        return;
+      }
+      t = r.ticket;
+    }
+    setTicket(t);
     summary.current.reset();
     placements.current.reset();
     recStart.current = performance.now();
@@ -409,7 +467,7 @@ export default function App() {
     placements.current.finish();
     const placed = placements.current.meaningful();
     setLastPlacements(placed.map(({ p, l }) => `${((p.t - recStart.current) / 1000).toFixed(1)}s ${p.hand}: ${describeLabel(l)}`));
-    const wait = keys.signspeak.key ? 4500 : 300; // SignSpeakClient.stop() waits up to 4 s for slr.transcript.done
+    const wait = ssAuthRef.current ? 4500 : 300; // SignSpeakClient.stop() waits up to 4 s for slr.transcript.done
     const run = async () => {
       await new Promise((r) => setTimeout(r, wait));
       const e = engineRef.current;
@@ -417,11 +475,11 @@ export default function App() {
       if (cancelled || !e || !p) return;
       const said = sessionText.current;
       const phrase = said.map((s) => s.text).join(' ').trim();
-      const { enhance: enh, geminiKey, preset: style } = settingsRef.current;
+      const { enhance: enh, gemAuth: ga, preset: style } = settingsRef.current;
       // Gemini composes one scene from the words, where they were placed, and the mood.
       const scene =
-        enh && geminiKey && phrase
-          ? ((await enhanceWithGemini(geminiKey, composeInstruction(said, placed, desc, recStart.current), 600)) ?? undefined)
+        enh && ga && phrase
+          ? ((await enhanceWithGemini(ga, composeInstruction(said, placed, desc, recStart.current), 600)) ?? undefined)
           : undefined;
       if (cancelled) return;
       const layout = scene ? undefined : plainLayout(said, placed) || undefined;
@@ -438,13 +496,13 @@ export default function App() {
 
   // ---- Optional cloud semantic layer ---------------------------------------
   useEffect(() => {
-    if (!live || !keys.signspeak.key || !stream.current) {
+    if (!live || !ssAuth || !stream.current) {
       modulator.current.setActive(false);
       setSemStatus({ kind: 'off' });
       return;
     }
     const client = new SignSpeakClient({
-      apiKey: keys.signspeak.key,
+      auth: ssAuth,
       model,
       handsFree,
       stream: stream.current,
@@ -465,7 +523,7 @@ export default function App() {
     setSsLog([]);
     client.start();
     return () => client.stop();
-  }, [live, keys.signspeak.key, model, handsFree]);
+  }, [live, authId(ssAuth), model, handsFree]);
 
   // ---- Art engine ----------------------------------------------------------
   useEffect(() => {
@@ -477,8 +535,8 @@ export default function App() {
       setArtStatus({ kind: 'off' });
       return;
     }
-    const key = engine === 'fal' ? keys.fal.key : engine === 'gemini' ? keys.gemini.key : 'mock';
-    if (!key) {
+    const auth = engine === 'fal' ? falAuth : engine === 'gemini' ? gemAuth : null;
+    if (engine !== 'mock' && !auth) {
       setArtStatus({ kind: 'error', message: `add a ${engine === 'fal' ? 'fal.ai' : 'Gemini'} key below` });
       return;
     }
@@ -490,13 +548,13 @@ export default function App() {
       onStatus: setArtStatus,
     };
     const e: ArtEngine =
-      engine === 'fal' ? new FalEngine(key, limiter.current, cb) : engine === 'gemini' ? new GeminiEngine(key, limiter.current, cb) : new MockEngine(cb);
+      engine === 'fal' ? new FalEngine(auth!, limiter.current, cb) : engine === 'gemini' ? new GeminiEngine(auth!, limiter.current, cb) : new MockEngine(cb);
     engineRef.current = e;
     return () => {
       e.close();
       if (engineRef.current === e) engineRef.current = null;
     };
-  }, [engineOn, engine, keys.fal.key, keys.gemini.key]);
+  }, [engineOn, engine, authId(engine === 'fal' ? falAuth : engine === 'gemini' ? gemAuth : null)]);
 
   // ---- Actions --------------------------------------------------------------
   const clearAll = useCallback(() => {
@@ -601,11 +659,17 @@ export default function App() {
           live={live}
           remaining={remaining}
           onLive={toggleLive}
-          cloudReady={!!keys.signspeak.key || engine !== 'off'}
+          starting={starting}
+          cloudReady={!!keys.signspeak.key || !!sharedAvail?.signspeak || engine !== 'off'}
         />
       )}
 
       {phase.kind === 'running' && caption && <Caption {...captionText} />}
+      {notice && (
+        <div className="notice" role="alert" onClick={() => setNotice('')}>
+          {notice}
+        </div>
+      )}
       {phase.kind === 'running' && debug && (
         <form
           className="inject"
@@ -623,6 +687,7 @@ export default function App() {
       {settingsOpen && (
         <SettingsPanel
           keys={keys}
+          shared={sharedAvail}
           onSaveKey={(prov, k, remember) => {
             saveKey(prov, k, remember);
             setKeys(loadKeys());

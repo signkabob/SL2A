@@ -22,6 +22,8 @@ export interface ControlBarProps {
   onCaption: (v: boolean) => void;
   /** The final painting of the last recording is being made. */
   finalizing: boolean;
+  /** Getting a shared-access ticket. */
+  starting: boolean;
   artLabel: { text: string; cls: string } | null;
   /** A video session (paid cloud services) is running. */
   live: boolean;
@@ -60,7 +62,7 @@ export function ControlBar(p: ControlBarProps) {
         className={`live-btn ${p.live ? 'is-live' : ''}`}
         aria-pressed={p.live}
         onClick={p.onLive}
-        disabled={p.finalizing}
+        disabled={p.finalizing || p.starting}
         title={
           p.cloudReady
             ? `Paint, recognise signs with Sign-Speak and run the art AI for up to ${SESSION.maxSeconds} seconds`
@@ -71,7 +73,9 @@ export function ControlBar(p: ControlBarProps) {
           ? `■ Stop ${Math.floor(p.remaining / 60)}:${String(p.remaining % 60).padStart(2, '0')}`
           : p.finalizing
             ? 'Painting final…'
-            : '● Start video'}
+            : p.starting
+              ? 'Connecting…'
+              : '● Start video'}
       </button>
       <button onClick={p.onClear} title="Clear canvas (C)">Clear</button>
       <button onClick={p.onSave} title="Save painting as PNG">Save PNG</button>

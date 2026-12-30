@@ -23,6 +23,7 @@
 
 import { SIGN_SPEAK } from '../config';
 import { signSpeakKeyKind } from './apiKey';
+import type { Auth } from './shared';
 
 /** One recognised phrase. `status` follows Sign-Speak's continuous-mode segments. */
 export interface TranscriptSegment {
@@ -76,7 +77,8 @@ export type SemanticStatus =
   | { kind: 'error'; message: string };
 
 export interface SignSpeakOptions {
-  apiKey: string;
+  /** Own publishable key, or shared access through the SL2A proxy (which mints the client secret). */
+  auth: Auth;
   model: string;
   /** Hands-free: Sign Activity Detection starts/stops recognition automatically. */
   handsFree: boolean;
@@ -98,6 +100,9 @@ async function describeHttpError(res: Response): Promise<string> {
   } catch {
     /* not JSON */
   }
+  // The SL2A proxy answers with { error: "message" } (rate limits, expired ticket…).
+  const plain = (body as { error?: unknown }).error;
+  if (typeof plain === 'string') return `HTTP ${res.status}: ${plain}`;
   const code = body.error?.code ?? '';
   const msg = body.error?.message ?? res.statusText;
   const hints: Record<string, string> = {
@@ -134,7 +139,8 @@ export class SignSpeakClient {
   constructor(private opts: SignSpeakOptions) {}
 
   async start(): Promise<void> {
-    const kind = signSpeakKeyKind(this.opts.apiKey);
+    const a = this.opts.auth;
+    const kind = a.kind === 'shared' ? 'shared' : signSpeakKeyKind(a.key);
     if (kind === 'legacy') {
       this.fail('this looks like a legacy key. The /v1 API needs a publishable key (s8k_pk_…) from the Sign-Speak dashboard');
       return;
@@ -149,7 +155,7 @@ export class SignSpeakClient {
     }
     this.opts.onStatus({ kind: 'connecting' });
     const log = (l: string) => this.opts.onLog?.(l);
-    log(`${kind} key; requesting a session (${this.opts.model}${this.opts.handsFree ? ', hands-free' : ''})…`);
+    log(`${kind === 'shared' ? 'shared access' : `${kind} key`}; requesting a session (${this.opts.model}${this.opts.handsFree ? ', hands-free' : ''})…`);
     try {
       await this.mintSecret();
       if (this.stopped) return;
@@ -177,10 +183,13 @@ export class SignSpeakClient {
       slr.sign_activity_detection = { enabled: true, autotrigger: true };
       betas.push('sign-activity-detection');
     }
-    const res = await fetch(`${SIGN_SPEAK.apiBase}/realtime/client_secrets`, {
+    const a = this.opts.auth;
+    // Shared access: the SL2A proxy mints the secret with its own key (never sent here).
+    const url = a.kind === 'shared' ? `${a.proxy}/signspeak/client_secrets` : `${SIGN_SPEAK.apiBase}/realtime/client_secrets`;
+    const res = await fetch(url, {
       method: 'POST',
       headers: {
-        Authorization: `Bearer ${this.opts.apiKey}`,
+        ...(a.kind === 'shared' ? { 'X-SL2A-Ticket': a.ticket } : { Authorization: `Bearer ${a.key}` }),
         'Content-Type': 'application/json',
         'Sign-Speak-Beta': betas.join(', '),
       },

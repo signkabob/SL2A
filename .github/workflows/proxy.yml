@@ -1,0 +1,88 @@
+# Deploys the shared-access proxy (proxy/, a Cloudflare Worker) and sets its secrets.
+# The provider keys live ONLY in GitHub Actions secrets and Cloudflare's encrypted Worker
+# secrets: never in the repo, never in the website bundle.
+#
+# One-time setup (see README, "Shared access"): repo Settings -> Secrets and variables -> Actions:
+#   CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID         to deploy
+#   SIGN_SPEAK_SECRET_KEY, FAL_KEY, GEMINI_API_KEY      providers to share (any subset)
+#   TURNSTILE_SECRET, IP_SALT                           optional
+# Without CLOUDFLARE_API_TOKEN this workflow does nothing.
+name: Deploy shared-access proxy
+
+on:
+  push:
+    branches: [main]
+    paths: ['proxy/**', '.github/workflows/proxy.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: proxy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: proxy
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - name: Check setup
+        id: setup
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::notice::CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID not set: skipping the proxy deploy."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+        working-directory: .
+
+      - uses: actions/checkout@v4
+        if: steps.setup.outputs.ready == 'true'
+
+      - uses: actions/setup-node@v4
+        if: steps.setup.outputs.ready == 'true'
+        with:
+          node-version: 22
+
+      - name: Install
+        if: steps.setup.outputs.ready == 'true'
+        run: npm ci
+
+      - name: Deploy the Worker
+        if: steps.setup.outputs.ready == 'true'
+        run: npx wrangler deploy
+
+      # Each secret is piped in (never echoed). Unset ones are skipped; that provider stays off.
+      - name: Set Worker secrets
+        if: steps.setup.outputs.ready == 'true'
+        env:
+          SIGN_SPEAK_SECRET_KEY: ${{ secrets.SIGN_SPEAK_SECRET_KEY }}
+          FAL_KEY: ${{ secrets.FAL_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          TURNSTILE_SECRET: ${{ secrets.TURNSTILE_SECRET }}
+          IP_SALT: ${{ secrets.IP_SALT }}
+        run: |
+          case "$SIGN_SPEAK_SECRET_KEY" in
+            s8k_pk_*|s8k_admin_*) echo "::error::SIGN_SPEAK_SECRET_KEY must be a secret key (s8k_sk_...)"; exit 1;;
+          esac
+          for name in SIGN_SPEAK_SECRET_KEY FAL_KEY GEMINI_API_KEY TURNSTILE_SECRET IP_SALT; do
+            value="${!name}"
+            if [ -n "$value" ]; then
+              printf '%s' "$value" | npx wrangler secret put "$name" > /dev/null && echo "set $name"
+            else
+              echo "skipped $name (not set)"
+            fi
+          done
+
+      - name: Show what is offered
+        if: steps.setup.outputs.ready == 'true'
+        run: |
+          echo "Worker deployed. Copy its URL (https://sl2a-proxy.<your-subdomain>.workers.dev) from the"
+          echo "'Deploy the Worker' step above into the repo variable SL2A_PROXY_URL, then re-run 'Deploy to GitHub Pages'."

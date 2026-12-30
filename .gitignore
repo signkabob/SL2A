@@ -16,3 +16,8 @@ public/mediapipe-wasm/
 .vscode/
 .idea/
 *.log
+
+# Cloudflare Worker local secrets / state
+.dev.vars*
+.wrangler/
+proxy/node_modules/

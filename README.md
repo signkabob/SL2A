@@ -198,9 +198,9 @@ npm run preview    # serve dist/ at http://localhost:4173/SL2A/
 
 ---
 
-## Keys (all optional, all bring-your-own)
+## Keys (all optional)
 
-Without keys the app runs in **Local-Only MediaPipe Mode**, which is fully functional. Open **AI & keys** to add any of these. Each key is kept in `sessionStorage` (cleared when the tab closes), or in `localStorage` if you tick *Remember on this device*, and is sent **only to that provider's API**.
+If the site has **shared access** set up (see *Shared access* below), visitors can sign and get paintings with no keys at all. Otherwise, or to use their own accounts, they open **AI & keys** to add any of these; a visitor's own key always takes priority over shared access. Each key is kept in `sessionStorage` (cleared when the tab closes), or in `localStorage` if you tick *Remember on this device*, and is sent **only to that provider's API**.
 
 ### 1. Sign-Speak: sign recognition
 
@@ -224,14 +224,15 @@ The prompt puts what you signed first ("a watercolor painting clearly depicting 
 
 **Costs:** Sign-Speak and both art AIs are paid. They run only during a **video session** (toolbar **● Start video**), which stops automatically after 60 seconds (`SESSION.maxSeconds` in `src/config.ts`). Within a session, the *Max requests / min* slider caps art requests (default 30). Set a spending limit on your fal key, and restrict your Gemini key to the Generative Language API and to your site's address in Google Cloud.
 
-> fal and Google recommend a server-side proxy for production keys. This app is a static site with no server, so keys are used straight from your browser, as you chose by pasting them. Use keys with low limits.
+> fal and Google recommend a server-side proxy for production keys. A key you paste is used straight from your browser, as you chose by pasting it: use keys with low limits. The site's own keys are only ever used through the proxy (see *Shared access*).
 
 ### What is sent where
 
 | Destination | What | When |
 |---|---|---|
-| Sign-Speak | Camera **video** only (640×480, no audio) | Sign-Speak key set |
-| fal.ai / Google | A small JPEG of the **painting** (paper + strokes, never the camera) and the text prompt | Art engine selected and key set |
+| Sign-Speak | Camera **video** only (640×480, no audio) | Sign-Speak key set, or shared access |
+| SL2A proxy (shared access) | A request for a one-recording pass; the text prompts and painting snapshots for fal/Gemini final images and the scene composer (never video) | Shared access in use |
+| fal.ai / Google | A small JPEG of the **painting** (never the camera) and the text prompt | Art engine selected, with a key or shared access |
 | Nowhere | Everything else: tracking, features and painting stay on your device | Always |
 
 ### Local development env vars
@@ -242,7 +243,54 @@ cp .env.example .env.local
 
 Then set `VITE_SIGN_SPEAK_API_KEY`, `VITE_FAL_KEY` or `VITE_GEMINI_API_KEY` in `.env.local`.
 
-> ⚠️ Vite inlines every `VITE_*` variable into the public JavaScript bundle. Use these only locally, and **never add keys as GitHub Actions secrets** for the Pages build: they would be published to every visitor. `.env`, `.env.local` and `dist/` are git-ignored.
+> ⚠️ Vite inlines every `VITE_*` variable into the public JavaScript bundle. Use these only locally, and **never add keys as GitHub Actions secrets** for the Pages build: they would be published to every visitor. `.env`, `.env.local` and `dist/` are git-ignored. The Pages build also refuses to publish if a Sign-Speak secret/admin key or a Google API key pattern shows up in the bundle.
+
+---
+
+## Shared access (no keys for visitors)
+
+A static site can't hide a key: anything in the page's JavaScript is readable by anyone. So shared access uses a tiny server, the **SL2A proxy** in `proxy/` (a Cloudflare Worker, free tier). The keys live there as encrypted secrets; the page only ever gets a **one-recording pass**.
+
+```
+browser ── POST /session (bot check) ──► SL2A proxy ── ticket (5 min, small budget)
+browser ── ticket ──► proxy ── secret key ──► Sign-Speak   one-session client secret
+                                                            └─► browser streams video straight to Sign-Speak (WebRTC)
+browser ── ticket ──► proxy ── fal key ─────► fal          120-second realtime token for the one image model
+                                                            └─► browser streams frames straight to fal (WebSocket)
+browser ── ticket ──► proxy ── fal key ─────► fal          final painting (queue request)
+browser ── ticket ──► proxy ── Gemini key ──► Gemini       scene composer / Gemini images
+```
+
+**Limits** (all in `proxy/src/index.js` and `proxy/wrangler.toml`):
+
+- **Origin:** only `https://signkabob.github.io` (`ALLOWED_ORIGINS`). This stops other websites using it from a browser; scripts can fake an origin, which is what the next three are for.
+- **Bot check:** Cloudflare Turnstile, invisible unless Cloudflare is unsure (optional but recommended).
+- **Per recording:** a ticket allows 2 Sign-Speak sessions, 3 fal realtime tokens, 6 fal images and 16 Gemini calls, and expires after 5 minutes.
+- **Per visitor:** 6 recordings an hour, counted by a hash of the IP address (`RECORDINGS_PER_HOUR`). **Overall:** 150 recordings a day (`RECORDINGS_PER_DAY`).
+- **Only what the app uses:** Sign-Speak requests are rebuilt to recognition only (no avatar, 120-second secrets, known models); fal and Gemini requests are limited to the app's models.
+- **Spending caps at the providers** are the real worst-case guarantee: set them too (below).
+
+The proxy stores only hashed IP addresses with recent ticket times, a daily count and live tickets. Video never passes through it.
+
+### Setting it up (about 15 minutes, once)
+
+Never paste keys into code, issues or chats. They go only into GitHub's and Cloudflare's secret stores.
+
+1. **Make separate keys for the demo**, so they can be capped and revoked on their own:
+   - **Sign-Speak:** a **secret key** (`s8k_sk_…`). It stays on the proxy and mints one-session client secrets, as the Sign-Speak docs recommend. Give it a quota grant with your admin key.
+   - **fal.ai:** a new key at [fal.ai/dashboard/keys](https://fal.ai/dashboard/keys). Keep only a small credit balance and use any spending limit fal offers.
+   - **Gemini:** a key in its own Google Cloud project. Restrict it to the *Generative Language API*, set a budget alert, and lower the per-day request quota.
+2. **Cloudflare:** create a free account. Open **Workers & Pages** once and choose your `workers.dev` subdomain. Under *My Profile → API Tokens*, create a token from the **Edit Cloudflare Workers** template, and note your **Account ID** (on the Workers & Pages overview).
+3. **Turnstile (recommended):** Cloudflare dashboard → **Turnstile** → *Add widget*, hostname `signkabob.github.io`, mode *Invisible*. You get a **site key** (public) and a **secret key**.
+4. **GitHub:** repo **Settings → Secrets and variables → Actions**.
+   - *Secrets* tab: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `SIGN_SPEAK_SECRET_KEY`, `FAL_KEY`, `GEMINI_API_KEY`, and optionally `TURNSTILE_SECRET` and `IP_SALT` (any long random string). Leave out a provider's key to not share it.
+5. **Deploy the proxy:** **Actions → Deploy shared-access proxy → Run workflow**. The *Deploy the Worker* step prints its URL, `https://sl2a-proxy.<your-subdomain>.workers.dev`.
+6. **Point the site at it:** *Variables* tab: `SL2A_PROXY_URL` = that URL, and `TURNSTILE_SITE_KEY` = the Turnstile site key. Then **Actions → Deploy to GitHub Pages → Run workflow**.
+7. **Check:** open the site → **AI & keys** shows *Free shared access is on for …*. Press **● Start video** with no keys of your own.
+
+To change limits, edit `proxy/wrangler.toml` and push (the proxy redeploys on changes under `proxy/`). To stop sharing at once, delete the Worker in Cloudflare or remove `SL2A_PROXY_URL` and redeploy the site; to rotate a key, update its GitHub secret and re-run the proxy workflow.
+
+**Local testing:** `cd proxy && npx wrangler dev`, with the keys as `--var` flags or in `proxy/.dev.vars` (git-ignored), `ALLOWED_ORIGINS` including your dev origin, and `VITE_SHARED_PROXY_URL=http://127.0.0.1:8787` for the app.
 
 ---
 
