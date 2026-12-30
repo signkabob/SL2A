@@ -147,14 +147,14 @@ export class GeminiEngine implements ArtEngine {
 }
 
 /** Gemini text model: ASL gloss -> one-line scene description. Returns null on any failure. */
-export async function enhanceWithGemini(key: string, instruction: string): Promise<string | null> {
+export async function enhanceWithGemini(key: string, instruction: string, maxChars = 300): Promise<string | null> {
   try {
     const ai = await client(key);
     for (const model of ART.gemini.textModels) {
       try {
         const res = await ai.models.generateContent({ model, contents: instruction });
-        const text = res.text?.trim().split('\n')[0];
-        if (text) return text.slice(0, 300);
+        const text = res.text?.trim().replace(/\s*\n+\s*/g, ' ');
+        if (text) return text.slice(0, maxChars);
       } catch (err) {
         if (!isModelMissing(err)) throw err;
       }

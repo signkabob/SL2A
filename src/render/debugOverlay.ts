@@ -36,6 +36,8 @@ export interface DebugInfo {
   session?: SessionDescription | null;
   /** The prompt used for the last final painting. */
   finalPrompt?: string;
+  /** Sign placements of the last recording. */
+  placements?: string[];
 
 }
 
@@ -206,6 +208,7 @@ function drawPanel(ctx: CanvasRenderingContext2D, f: FrameFeatures | null, info:
       `        zones high ${f('high')} low ${f('low')} side ${f('side')}  flutter ${f('wiggle')}`,
     );
   }
+  if (info.placements?.length) lines.push(...wrap(`placed  ${info.placements.join(' | ')}`, 84));
   if (info.finalPrompt) lines.push(...wrap(`final   ${info.finalPrompt}`, 84));
 
 

@@ -21,6 +21,8 @@ import { buildPrompt, enhancerInstruction } from './artai/promptBuilder';
 import { RateLimiter, type ArtEngine, type ArtStatus, type EngineId } from './artai/types';
 import { PhraseBuffer } from './semantic/phraseBuffer';
 import { SessionSummary, type SessionDescription } from './tracking/sessionSummary';
+import { PlacementTracker, describeLabel } from './tracking/placement';
+import { composeInstruction, plainLayout, type SignedPhrase } from './artai/sceneComposer';
 import { computeMood } from './render/palette';
 import { Caption } from './ui/Caption';
 import { drawDebug } from './render/debugOverlay';
@@ -64,7 +66,10 @@ export default function App() {
   /** Face + hand readings of the current recording. */
   const summary = useRef(new SessionSummary());
   /** Every phrase locked during the current recording (the phrase buffer keeps only the last few). */
-  const sessionText = useRef<string[]>([]);
+  const sessionText = useRef<SignedPhrase[]>([]);
+  /** Where signs were placed in signing space during the current recording. */
+  const placements = useRef(new PlacementTracker());
+  const recStart = useRef(0);
   /** Current locked phrase and (optional) enhanced scene, read by the frame loop. */
   const phraseRef = useRef({ text: '', scene: '' as string | undefined, changedAt: -Infinity });
 
@@ -106,6 +111,10 @@ export default function App() {
   const lastSummaryRef = useRef(lastSummary);
   lastSummaryRef.current = lastSummary;
   const [finalPrompt, setFinalPrompt] = useState('');
+  /** Placements of the last recording, for the debug overlay. */
+  const [lastPlacements, setLastPlacements] = useState<string[]>([]);
+  const lastPlacementsRef = useRef(lastPlacements);
+  lastPlacementsRef.current = lastPlacements;
   const finalPromptRef = useRef(finalPrompt);
   finalPromptRef.current = finalPrompt;
   /** The art engine stays open during a recording and while its final painting is made. */
@@ -152,10 +161,10 @@ export default function App() {
 
   const phrases = useRef<PhraseBuffer>(null!);
   if (!phrases.current) {
-    phrases.current = new PhraseBuffer((phrase, _newText, result) => {
+    phrases.current = new PhraseBuffer((phrase, _newText, result, span) => {
       modulator.current.ingest(result, performance.now());
       showCaption.current(phrases.current);
-      sessionText.current.push(_newText);
+      sessionText.current.push({ text: _newText, span, lockedAt: performance.now() });
       if (!liveRef.current) return; // words arriving after the recording go into the final painting only
       const ph = { text: phrase, scene: undefined as string | undefined, changedAt: performance.now() };
       phraseRef.current = ph;
@@ -229,7 +238,10 @@ export default function App() {
         if (raw) {
           fresh = extractor.current.update(raw, v.videoWidth / v.videoHeight);
           latest.current = fresh;
-          if (liveRef.current) summary.current.add(fresh);
+          if (liveRef.current) {
+            summary.current.add(fresh);
+            placements.current.add(fresh);
+          }
           fps = fps * 0.9 + (1 / Math.max(fresh.dt, 1e-3)) * 0.1;
         }
       }
@@ -273,6 +285,7 @@ export default function App() {
           prompt: engineRef.current ? currentPrompt.current() : undefined,
           session: lastSummaryRef.current,
           finalPrompt: finalPromptRef.current,
+          placements: lastPlacementsRef.current,
         });
       }
     };
@@ -342,6 +355,8 @@ export default function App() {
       return;
     }
     summary.current.reset();
+    placements.current.reset();
+    recStart.current = performance.now();
     sessionText.current = [];
     phrases.current.clear();
     phraseRef.current = { text: '', scene: undefined, changedAt: -Infinity };
@@ -356,17 +371,26 @@ export default function App() {
     let cancelled = false;
     const desc = summary.current.describe();
     setLastSummary(desc);
+    placements.current.finish();
+    const placed = placements.current.meaningful();
+    setLastPlacements(placed.map(({ p, l }) => `${((p.t - recStart.current) / 1000).toFixed(1)}s ${p.hand}: ${describeLabel(l)}`));
     const wait = keys.signspeak.key ? 4500 : 300; // SignSpeakClient.stop() waits up to 4 s for slr.transcript.done
     const run = async () => {
       await new Promise((r) => setTimeout(r, wait));
       const e = engineRef.current;
       const p = painter.current;
       if (cancelled || !e || !p) return;
-      const phrase = sessionText.current.join(' ').trim();
+      const said = sessionText.current;
+      const phrase = said.map((s) => s.text).join(' ').trim();
       const { enhance: enh, geminiKey, preset: style } = settingsRef.current;
-      const scene = enh && geminiKey && phrase ? ((await enhanceWithGemini(geminiKey, enhancerInstruction(phrase))) ?? undefined) : undefined;
+      // Gemini composes one scene from the words, where they were placed, and the mood.
+      const scene =
+        enh && geminiKey && phrase
+          ? ((await enhanceWithGemini(geminiKey, composeInstruction(said, placed, desc, recStart.current), 600)) ?? undefined)
+          : undefined;
       if (cancelled) return;
-      const prompt = buildPrompt({ phrase, scene, style, mood: { temperature: 0, contrast: 0, texture: 0 }, session: desc });
+      const layout = scene ? undefined : plainLayout(said, placed) || undefined;
+      const prompt = buildPrompt({ phrase, scene, style, mood: { temperature: 0, contrast: 0, texture: 0 }, session: desc, layout });
       setFinalPrompt(prompt);
       const ai = aiLayer.current?.hasImage && aiRef.current ? { canvas: aiRef.current, alpha: 1 } : undefined;
       await Promise.race([e.final(prompt, p.snapshot(ART.snapshotSize, { ai })), new Promise((r) => setTimeout(r, 60_000))]);

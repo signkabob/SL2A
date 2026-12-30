@@ -40,6 +40,8 @@ export interface TranscriptUpdate {
   /** true for slr.transcript.done: every segment is final. */
   done: boolean;
   confidence: number | null;
+  /** performance.now() ms when this utterance started (segment start/end are seconds from it), if known. */
+  utteranceStart?: number | null;
 }
 
 /** Legacy-shaped result, consumed by SemanticModulator. */
@@ -122,6 +124,9 @@ export class SignSpeakClient {
   private stopped = false;
   /** An utterance is open on the server (between slr.started and slr.stopped). */
   private utteranceOpen = false;
+  /** performance.now() at slr.started, per item_id (and the latest one). */
+  private utteranceStarts = new Map<string, number>();
+  private lastUtteranceStart: number | null = null;
   /** stop() was called and we are waiting for the last slr.transcript.done. */
   private closing: number | null = null;
   private manualTimer: number | null = null;
@@ -328,6 +333,8 @@ export class SignSpeakClient {
     switch (ev.type) {
       case 'slr.started':
         this.utteranceOpen = true;
+        this.lastUtteranceStart = performance.now();
+        if (ev.item_id) this.utteranceStarts.set(String(ev.item_id), this.lastUtteranceStart);
         break;
       case 'slr.stopped':
         this.utteranceOpen = false;
@@ -357,7 +364,9 @@ export class SignSpeakClient {
         if (!segments.length && ev.text) {
           segments.push({ id: `${ev.item_id}-all`, text: ev.text, start: 0, end: 0, status: done ? 'final' : 'tentative' });
         }
-        this.opts.onTranscript({ itemId: String(ev.item_id ?? ''), segments, done, confidence: ev.confidence ?? null });
+        const itemId = String(ev.item_id ?? '');
+        const utteranceStart = this.utteranceStarts.get(itemId) ?? this.lastUtteranceStart;
+        this.opts.onTranscript({ itemId, segments, done, confidence: ev.confidence ?? null, utteranceStart });
         if (done && this.closing !== null) this.finishStop(); // the last words are in: hang up
         break;
       }

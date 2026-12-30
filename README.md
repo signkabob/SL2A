@@ -68,7 +68,26 @@ During a recording, MediaPipe tracks your face and hands locally (no video leave
 | Where the hands were | Signing-space zones | rising, uplifted, skyward / grounded, earthy, low / wide, expansive composition |
 | Finger flutter | Fingertip motion relative to the wrist | flickering, shimmering detail |
 
-Thresholds are at the top of `sessionSummary.ts`. With **Debug** on, the overlay shows the session averages and the final prompt. During the recording itself, the live prompt uses your current expression (warm/cool palette, contrast, texture).
+Thresholds are at the top of `sessionSummary.ts`.
+
+### Where signs were placed
+
+ASL puts people and things in the space around the signer. `src/tracking/placement.ts` watches for **holds** (a hand moves, then briefly stops) during the recording and records where each one was, from the **signer's own viewpoint**:
+
+| Axis | Measured from | Labels |
+|---|---|---|
+| Left / right | Palm position relative to the chest, in shoulder widths | far left, left, centre, right, far right |
+| Height | Palm height relative to the chest | high, middle, low |
+| Near / far | Apparent hand size compared with the shoulders, relative to the recording's typical size (an outstretched arm brings the hand toward the camera) | near (close to the body), middle, far (arm extended) |
+
+One camera can't measure depth, so near/far is an estimate; left/right and height are reliable. Hands resting at the waist and holds in plain neutral space are ignored. Each placement is matched to the phrase being signed at that moment, using Sign-Speak's segment times (seconds from the start of each utterance).
+
+In the scene, the signer's left is the painting's left, close to the body is the foreground, and an outstretched arm puts a thing further back. Signing *two towers* with one placed at the left close to you and the other at the right with your arm extended asks for a tower in the left foreground and another far in the right background.
+
+- **With a Gemini key and *Enhance prompts with Gemini text*:** Gemini receives the transcript with times, the placements, and the facial mood and hand movement, and writes one scene description with the layout. That becomes the final prompt.
+- **Without:** the layout is added in plain words, e.g. *layout, as placed by the signer: "I see two towers.": left foreground; right background, high up*.
+
+With **Debug** on, the overlay shows the placements of the last recording (`placed`) and the final prompt. Image models don't follow layouts perfectly: two or three placed things usually work, many less reliably. With **Debug** on, the overlay shows the session averages and the final prompt. During the recording itself, the live prompt uses your current expression (warm/cool palette, contrast, texture).
 
 ---
 

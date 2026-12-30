@@ -26,7 +26,13 @@ export class PhraseBuffer {
   private live = new Map<string, TranscriptSegment>();
   private injected = 0;
 
-  constructor(private onLocked: (phrase: string, newText: string, result: RecognitionResult) => void) {}
+  /**
+   * @param onLocked called for each newly final phrase. `span` is when it was signed
+   *   (performance.now() ms), from the utterance start + segment times, if known.
+   */
+  constructor(
+    private onLocked: (phrase: string, newText: string, result: RecognitionResult, span: { t0: number; t1: number } | null) => void,
+  ) {}
 
   ingest(u: TranscriptUpdate, now = performance.now()): void {
     for (const s of u.segments) {
@@ -46,7 +52,7 @@ export class PhraseBuffer {
       this.trim(now);
       this.onLocked(this.text, text, {
         prediction: [{ prediction: text, finished: true, confidence: u.confidence ?? 0.7, timestamp_start_sec: s.start, timestamp_end_sec: s.end }],
-      });
+      }, u.utteranceStart != null && s.end > 0 ? { t0: u.utteranceStart + s.start * 1000, t1: u.utteranceStart + s.end * 1000 } : null);
     }
     if (u.done) {
       // Everything left for this utterance is superseded by the finals above.
