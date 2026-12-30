@@ -117,6 +117,29 @@ export class GeminiEngine implements ArtEngine {
     return null;
   }
 
+  /** Final painting: replaces anything queued, waits for a running request, skips the min interval. */
+  async final(prompt: string, image: string): Promise<void> {
+    this.pending = null;
+    if (this.timer !== null) window.clearTimeout(this.timer);
+    this.timer = null;
+    for (let i = 0; this.busy && i < 150; i++) await new Promise((r) => setTimeout(r, 200));
+    if (!this.limiter.take()) {
+      this.cb.onStatus({ kind: 'limited', note: 'per-minute cap reached; no final painting' });
+      return;
+    }
+    this.busy = true;
+    this.cb.onStatus({ kind: 'working' });
+    try {
+      const url = await this.generate(prompt, image);
+      if (url) this.cb.onImage(url, false);
+      this.cb.onStatus({ kind: 'ready', note: 'final painting' });
+    } catch (err) {
+      this.cb.onStatus({ kind: 'error', message: errorText(err) });
+    } finally {
+      this.busy = false;
+    }
+  }
+
   close(): void {
     this.closed = true;
     if (this.timer !== null) window.clearTimeout(this.timer);

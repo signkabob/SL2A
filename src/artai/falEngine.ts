@@ -34,6 +34,7 @@ export class FalEngine implements ArtEngine {
   realtime = true;
   readonly streamSnapshot: SnapshotSpec = ART.fal.realtimeSnapshot;
   private client: FalClient | null = null;
+  private ready: Promise<FalClient>;
   private conn: { send(input: unknown): void; close(): void } | null = null;
   private closed = false;
   private inFlight = false;
@@ -46,7 +47,8 @@ export class FalEngine implements ArtEngine {
     private cb: ArtCallbacks,
   ) {
     cb.onStatus({ kind: 'working' });
-    loadFal(key)
+    this.ready = loadFal(key);
+    this.ready
       .then((client) => {
         if (this.closed) return;
         this.client = client;
@@ -129,6 +131,26 @@ export class FalEngine implements ArtEngine {
         this.cb.onStatus({ kind: 'limited', note: 'one image per phrase' });
       })
       .catch((err) => this.cb.onStatus({ kind: 'error', message: errorText(err) }));
+  }
+
+  /** Final painting: one queue request (higher quality than a realtime frame). */
+  async final(prompt: string, image: string): Promise<void> {
+    this.conn?.close(); // stop realtime frames first
+    this.conn = null;
+    if (!this.limiter.take()) {
+      this.cb.onStatus({ kind: 'limited', note: 'per-minute cap reached; no final painting' });
+      return;
+    }
+    this.cb.onStatus({ kind: 'working' });
+    try {
+      const client = await this.ready;
+      const res = await client.subscribe(ART.fal.restEndpoint, { input: this.restInput(prompt, image) });
+      const url = (res.data as FalImageOutput).images?.[0]?.url;
+      if (url) this.cb.onImage(url, false);
+      this.cb.onStatus({ kind: 'ready', note: 'final painting' });
+    } catch (err) {
+      this.cb.onStatus({ kind: 'error', message: errorText(err) });
+    }
   }
 
   close(): void {

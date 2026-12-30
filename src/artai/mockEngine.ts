@@ -18,6 +18,13 @@ export class MockEngine implements ArtEngine {
     cb.onStatus({ kind: 'ready', note: 'mock' });
   }
   streamFrame(): void {}
+  final(prompt: string, image: string): Promise<void> {
+    return new Promise((resolve) => {
+      const done = this.cb.onImage;
+      this.cb = { ...this.cb, onImage: (url, rt) => (done(url, rt), (this.cb = { ...this.cb, onImage: done }), resolve()) };
+      this.phrase(prompt, image);
+    });
+  }
   phrase(prompt: string, image: string): void {
     this.cb.onStatus({ kind: 'working' });
     const img = new Image();

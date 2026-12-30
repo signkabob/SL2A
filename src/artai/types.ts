@@ -30,6 +30,8 @@ export interface ArtEngine {
   streamFrame(prompt: string, image: string): void;
   /** One image for a newly locked phrase (or "Generate now"). */
   phrase(prompt: string, image: string): void;
+  /** The final painting at the end of a recording; resolves when it is shown or failed. */
+  final(prompt: string, image: string): Promise<void>;
   close(): void;
 }
 

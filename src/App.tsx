@@ -20,6 +20,8 @@ import { MockEngine } from './artai/mockEngine';
 import { buildPrompt, enhancerInstruction } from './artai/promptBuilder';
 import { RateLimiter, type ArtEngine, type ArtStatus, type EngineId } from './artai/types';
 import { PhraseBuffer } from './semantic/phraseBuffer';
+import { SessionSummary, type SessionDescription } from './tracking/sessionSummary';
+import { computeMood } from './render/palette';
 import { Caption } from './ui/Caption';
 import { drawDebug } from './render/debugOverlay';
 import { Painter } from './render/painter';
@@ -59,6 +61,10 @@ export default function App() {
   const aiLayer = useRef<AiLayer | null>(null);
   const engineRef = useRef<ArtEngine | null>(null);
   const limiter = useRef(new RateLimiter(ART.defaultMaxPerMinute));
+  /** Face + hand readings of the current recording. */
+  const summary = useRef(new SessionSummary());
+  /** Every phrase locked during the current recording (the phrase buffer keeps only the last few). */
+  const sessionText = useRef<string[]>([]);
   /** Current locked phrase and (optional) enhanced scene, read by the frame loop. */
   const phraseRef = useRef({ text: '', scene: '' as string | undefined, changedAt: -Infinity });
 
@@ -77,8 +83,6 @@ export default function App() {
   // Off by default: Sign Activity Detection (preview) can miss signing, and then nothing is recognised.
   const [handsFree, setHandsFree] = useState(() => loadPref<string>('handsFreeV2', '0') === '1');
   const [caption, setCaption] = useState(false);
-  /** MediaPipe brushes on/off (off: only Sign-Speak + art AI shape the picture). */
-  const [brushes, setBrushes] = useState(() => loadPref<string>('brushes', '0') === '1');
   /** Recent Sign-Speak server events, for diagnosing recognition. */
   const [ssLog, setSsLog] = useState<string[]>([]);
   const ssLogRef = useRef(ssLog);
@@ -95,6 +99,17 @@ export default function App() {
   /** Video session: cloud services run only while this is set (auto-stops after SESSION.maxSeconds). */
   const [liveUntil, setLiveUntil] = useState<number | null>(null);
   const [remaining, setRemaining] = useState(0);
+  /** After a recording: waiting for the last words, then painting the final image. */
+  const [finalizing, setFinalizing] = useState(false);
+  /** Facial mood + hand movement of the last recording, in words (shown in Debug). */
+  const [lastSummary, setLastSummary] = useState<SessionDescription | null>(null);
+  const lastSummaryRef = useRef(lastSummary);
+  lastSummaryRef.current = lastSummary;
+  const [finalPrompt, setFinalPrompt] = useState('');
+  const finalPromptRef = useRef(finalPrompt);
+  finalPromptRef.current = finalPrompt;
+  /** The art engine stays open during a recording and while its final painting is made. */
+  const engineOn = phase.kind === 'running' && (liveUntil !== null || finalizing);
   const live = phase.kind === 'running' && liveUntil !== null;
   const [semStatus, setSemStatus] = useState<SemanticStatus>({ kind: 'off' });
 
@@ -105,8 +120,6 @@ export default function App() {
   debugOn.current = debug;
   mirrorOn.current = mirror;
   semStatusRef.current = semStatus;
-  const brushesRef = useRef(brushes);
-  brushesRef.current = brushes;
   const liveRef = useRef(live);
   liveRef.current = live;
   const settingsRef = useRef({ preset, enhance, geminiKey: keys.gemini.key, maxPerMin });
@@ -118,7 +131,7 @@ export default function App() {
       phrase: phraseRef.current.text,
       scene: phraseRef.current.scene,
       style: settingsRef.current.preset,
-      mood: painter.current?.mood ?? { temperature: 0, contrast: 0, texture: 0 },
+      mood: latest.current ? computeMood(latest.current.face, modulator.current.state) : { temperature: 0, contrast: 0, texture: 0 },
     }),
   );
 
@@ -142,6 +155,8 @@ export default function App() {
     phrases.current = new PhraseBuffer((phrase, _newText, result) => {
       modulator.current.ingest(result, performance.now());
       showCaption.current(phrases.current);
+      sessionText.current.push(_newText);
+      if (!liveRef.current) return; // words arriving after the recording go into the final painting only
       const ph = { text: phrase, scene: undefined as string | undefined, changedAt: performance.now() };
       phraseRef.current = ph;
       const { enhance: enh, geminiKey } = settingsRef.current;
@@ -202,11 +217,11 @@ export default function App() {
       const p = painter.current;
       if (!p) return;
 
-      // 1. Local tracking (only on genuinely new video frames, and only while brushes
-      //    or the debug overlay need it: suspended otherwise).
+      // 1. Local tracking (MediaPipe face + hands) on genuinely new video frames, only
+      //    during a recording (or with the debug overlay on): suspended otherwise.
       let fresh: FrameFeatures | null = null;
       const v = videoRef.current;
-      const tracking = brushesRef.current || debugOn.current;
+      const tracking = liveRef.current || debugOn.current;
       if (!tracking) latest.current = null;
       if (tracking && tracker.current && v && v.readyState >= 2 && v.currentTime !== lastVideoTime) {
         lastVideoTime = v.currentTime;
@@ -214,6 +229,7 @@ export default function App() {
         if (raw) {
           fresh = extractor.current.update(raw, v.videoWidth / v.videoHeight);
           latest.current = fresh;
+          if (liveRef.current) summary.current.add(fresh);
           fps = fps * 0.9 + (1 / Math.max(fresh.dt, 1e-3)) * 0.1;
         }
       }
@@ -221,23 +237,20 @@ export default function App() {
       // 2. Semantic easing (no-op visually when inactive).
       modulator.current.update(dt, now);
 
-      // 3. Paint.
-      // Brushes paint only during a video session; between sessions the painting is
-      // held as it is (no new strokes, no fading) so it can be saved.
-      if (liveRef.current) p.frame(brushesRef.current ? fresh : null, modulator.current.state, modulator.current.takeMotifs(), dt);
+      // 3. Paper + semantic wash (no brushstrokes: MediaPipe feeds the final prompt instead).
+      if (liveRef.current) p.frame(null, modulator.current.state, modulator.current.takeMotifs(), dt);
       else p.hold(modulator.current.state);
 
       // 4. Art AI: crossfade, and stream the painting to a realtime engine.
       aiLayer.current?.update(dt);
       const eng = engineRef.current;
-      if (eng?.realtime) {
+      if (eng?.realtime && liveRef.current) {
         const interval = Math.max(ART.fal.intervalMs, 60_000 / settingsRef.current.maxPerMin);
         const moving = (latest.current?.energy ?? 0) > 0.05 || now - phraseRef.current.changedAt < 3000 || !aiLayer.current?.hasImage;
         if (moving && now - lastStream > interval) {
           lastStream = now;
-          // Feed the last AI frame back in (under the live strokes), so a subject that
-          // appears persists and sharpens over the next frames instead of being re-drawn
-          // from bare brushstrokes every time.
+          // Feed the last AI frame back in, so a subject that appears persists and
+          // sharpens over the next frames instead of being re-drawn from blank paper.
           const ai = aiLayer.current?.hasImage && aiRef.current ? { canvas: aiRef.current, alpha: ART.feedbackAlpha } : undefined;
           const spec = eng.streamSnapshot;
           eng.streamFrame(currentPrompt.current(), spec ? p.snapshot(spec.size, { ...spec, ai }) : p.snapshot(ART.snapshotSize, { ai }));
@@ -258,6 +271,8 @@ export default function App() {
           events: ssLogRef.current.slice(-6),
           heard: [phrases.current.text, phrases.current.interim && `[${phrases.current.interim}]`].filter(Boolean).join(' '),
           prompt: engineRef.current ? currentPrompt.current() : undefined,
+          session: lastSummaryRef.current,
+          finalPrompt: finalPromptRef.current,
         });
       }
     };
@@ -310,7 +325,10 @@ export default function App() {
     const tick = () => {
       const left = Math.max(0, Math.ceil((liveUntil - Date.now()) / 1000));
       setRemaining(left);
-      if (left <= 0) setLiveUntil(null);
+      if (left <= 0) {
+        setLiveUntil(null);
+        setFinalizing(true); // same render: the art engine stays open for the final painting
+      }
     };
     tick();
     const t = window.setInterval(tick, 250);
@@ -318,9 +336,46 @@ export default function App() {
   }, [liveUntil]);
 
   const toggleLive = useCallback(() => {
-    painter.current?.breakStrokes();
-    setLiveUntil((u) => (u === null ? Date.now() + SESSION.maxSeconds * 1000 : null));
+    if (liveRef.current) {
+      setLiveUntil(null);
+      setFinalizing(true);
+      return;
+    }
+    summary.current.reset();
+    sessionText.current = [];
+    phrases.current.clear();
+    phraseRef.current = { text: '', scene: undefined, changedAt: -Infinity };
+    setLiveUntil(Date.now() + SESSION.maxSeconds * 1000);
   }, []);
+
+  // ---- Final painting at the end of a recording -----------------------------
+  // Waits for Sign-Speak's last words, then paints once from the whole transcript
+  // plus the recording's facial mood and hand movement (MediaPipe), in words.
+  useEffect(() => {
+    if (!finalizing) return;
+    let cancelled = false;
+    const desc = summary.current.describe();
+    setLastSummary(desc);
+    const wait = keys.signspeak.key ? 4500 : 300; // SignSpeakClient.stop() waits up to 4 s for slr.transcript.done
+    const run = async () => {
+      await new Promise((r) => setTimeout(r, wait));
+      const e = engineRef.current;
+      const p = painter.current;
+      if (cancelled || !e || !p) return;
+      const phrase = sessionText.current.join(' ').trim();
+      const { enhance: enh, geminiKey, preset: style } = settingsRef.current;
+      const scene = enh && geminiKey && phrase ? ((await enhanceWithGemini(geminiKey, enhancerInstruction(phrase))) ?? undefined) : undefined;
+      if (cancelled) return;
+      const prompt = buildPrompt({ phrase, scene, style, mood: { temperature: 0, contrast: 0, texture: 0 }, session: desc });
+      setFinalPrompt(prompt);
+      const ai = aiLayer.current?.hasImage && aiRef.current ? { canvas: aiRef.current, alpha: 1 } : undefined;
+      await Promise.race([e.final(prompt, p.snapshot(ART.snapshotSize, { ai })), new Promise((r) => setTimeout(r, 60_000))]);
+    };
+    run().finally(() => !cancelled && setFinalizing(false));
+    return () => {
+      cancelled = true;
+    };
+  }, [finalizing]);
 
   // ---- Optional cloud semantic layer ---------------------------------------
   useEffect(() => {
@@ -360,7 +415,7 @@ export default function App() {
   }, [maxPerMin]);
 
   useEffect(() => {
-    if (!live || engine === 'off') {
+    if (!engineOn || engine === 'off') {
       setArtStatus({ kind: 'off' });
       return;
     }
@@ -380,7 +435,7 @@ export default function App() {
       e.close();
       if (engineRef.current === e) engineRef.current = null;
     };
-  }, [live, engine, keys.fal.key, keys.gemini.key]);
+  }, [engineOn, engine, keys.fal.key, keys.gemini.key]);
 
   // ---- Actions --------------------------------------------------------------
   const clearAll = useCallback(() => {
@@ -439,10 +494,10 @@ export default function App() {
           <h1>SL2A</h1>
           <p className="tagline">Sign, and watch it become paint.</p>
           <p className="muted">
-            Your hands, body and face are tracked <strong>locally in your browser</strong>. Press{' '}
-            <strong>● Start video</strong> to paint for up to {SESSION.maxSeconds} seconds: where you sign, how fast,
-            how tense your hands are and your facial expression shape every brushstroke. Add a Sign-Speak key and an
-            art AI (fal.ai or Gemini) under <em>AI &amp; keys</em> and what you sign becomes the subject of the painting.
+            Press <strong>● Start video</strong> and sign for up to {SESSION.maxSeconds} seconds. Sign-Speak recognises
+            what you sign and an art AI (fal.ai or Gemini) paints it. Your face and hands are also read{' '}
+            <strong>locally in your browser</strong>: when the recording ends, your facial mood and the energy of your
+            signing are added to the prompt for one final painting. Add keys under <em>AI &amp; keys</em>.
           </p>
           {phase.kind === 'intro' && (
             <button className="primary" onClick={start}>Start camera</button>
@@ -475,11 +530,7 @@ export default function App() {
           onSettings={setSettingsOpen}
           semanticStatus={semStatus}
           caption={caption}
-          brushes={brushes}
-          onBrushes={(v) => {
-            savePref('brushes', v ? '1' : '0');
-            setBrushes(v);
-          }}
+          finalizing={finalizing}
           onCaption={setCaption}
           artLabel={artChip(engine, artStatus)}
           live={live}

@@ -61,6 +61,10 @@ export interface FaceFeatures {
   browFurrow: number;
   /** 0..1, jaw/mouth openness. */
   mouthOpen: number;
+  /** 0..1, smile (mean of mouthSmileLeft/Right). */
+  smile: number;
+  /** 0..1, frown (mean of mouthFrownLeft/Right). */
+  frown: number;
   /** Head roll in radians (+ = tilted toward signer's right shoulder). */
   headTilt: number;
   /** Smoothed face landmarks for the debug overlay (subset, image coords). */

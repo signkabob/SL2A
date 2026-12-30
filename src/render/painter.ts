@@ -171,7 +171,7 @@ export class Painter {
   /** One animation frame. `f` is null while tracking is not running. */
   frame(f: FrameFeatures | null, sem: SemanticState, motifs: MotifEvent[], dt: number) {
     this.time += dt;
-    const face = f?.face ?? { present: false, browRaise: 0, browFurrow: 0, mouthOpen: 0, headTilt: 0, outline: [], mouth: null };
+    const face = f?.face ?? { present: false, browRaise: 0, browFurrow: 0, mouthOpen: 0, smile: 0, frown: 0, headTilt: 0, outline: [], mouth: null };
     this.mood = computeMood(face, sem);
 
     this.drawBackground(sem);

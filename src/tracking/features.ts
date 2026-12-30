@@ -136,10 +136,10 @@ const newHandState = (): HandState => ({
 export class FeatureExtractor {
   private hands: Record<HandSide, HandState> = { left: newHandState(), right: newHandState() };
   private shoulderFilter = new OneEuroVectorFilter(6, FILTERS.torso);
-  private faceFilter = new OneEuroVectorFilter(4, FILTERS.face);
+  private faceFilter = new OneEuroVectorFilter(6, FILTERS.face);
   private torso: TorsoFrame | null = null;
   private torsoSeen = -Infinity;
-  private face: FaceFeatures = { present: false, browRaise: 0, browFurrow: 0, mouthOpen: 0, headTilt: 0, outline: [], mouth: null };
+  private face: FaceFeatures = { present: false, browRaise: 0, browFurrow: 0, mouthOpen: 0, smile: 0, frown: 0, headTilt: 0, outline: [], mouth: null };
   private prevT = 0;
 
   update(raw: RawFrame, aspect: number): FrameFeatures {
@@ -318,6 +318,8 @@ export class FeatureExtractor {
    *   browRaise  = max(browInnerUp, mean(browOuterUpLeft, browOuterUpRight))
    *   browFurrow = mean(browDownLeft, browDownRight)
    *   mouthOpen  = jawOpen
+   *   smile      = mean(mouthSmileLeft, mouthSmileRight)
+   *   frown      = mean(mouthFrownLeft, mouthFrownRight)
    *   headTilt   = −atan2(Δy, Δx) of the outer-eye-corner line (aspect-corrected),
    *                so + means tilted toward the signer's right shoulder.
    */
@@ -325,8 +327,8 @@ export class FeatureExtractor {
     if (raw.face === undefined) return; // face model skipped this frame: hold values
     if (raw.face === null) {
       // No face: relax toward neutral.
-      const f = this.faceFilter.filter([0, 0, 0, 0], t);
-      this.face = { present: false, browRaise: f[0], browFurrow: f[1], mouthOpen: f[2], headTilt: f[3], outline: [], mouth: null };
+      const f = this.faceFilter.filter([0, 0, 0, 0, 0, 0], t);
+      this.face = { present: false, browRaise: f[0], browFurrow: f[1], mouthOpen: f[2], headTilt: f[3], smile: f[4], frown: f[5], outline: [], mouth: null };
       return;
     }
     const b = raw.face.blendshapes;
@@ -334,17 +336,21 @@ export class FeatureExtractor {
     const raise = Math.max(g('browInnerUp'), (g('browOuterUpLeft') + g('browOuterUpRight')) / 2);
     const furrow = (g('browDownLeft') + g('browDownRight')) / 2;
     const mouth = g('jawOpen');
+    const smile = (g('mouthSmileLeft') + g('mouthSmileRight')) / 2;
+    const frown = (g('mouthFrownLeft') + g('mouthFrownRight')) / 2;
     const lm = raw.face.landmarks;
     const er = lm[FACE_EYE_R];
     const el = lm[FACE_EYE_L];
     const tilt = -Math.atan2(el.y - er.y, (el.x - er.x) * aspect);
 
-    const f = this.faceFilter.filter([raise, furrow, mouth, tilt], t);
+    const f = this.faceFilter.filter([raise, furrow, mouth, tilt, smile, frown], t);
     this.face = {
       present: true,
       browRaise: clamp01(f[0]),
       browFurrow: clamp01(f[1]),
       mouthOpen: clamp01(f[2]),
+      smile: clamp01(f[4]),
+      frown: clamp01(f[5]),
       headTilt: f[3],
       outline: lm.map((p) => ({ x: p.x, y: p.y })),
       // Mouth centre = midpoint of inner lips (mesh 13 upper, 14 lower), in signing space.

@@ -1,6 +1,6 @@
 # SL2A: Sign Language to Art
 
-SL2A turns live **American Sign Language** from your webcam into an expressive **painting**, in the browser. Where you sign, how fast you move, how tense your hands are, and what your face is doing all shape the brushstrokes.
+SL2A turns live **American Sign Language** from your webcam into an expressive **painting**, in the browser. What you sign becomes the subject; your facial expression and the energy of your signing shape its mood and form.
 
 With two optional keys it goes further, and needs **no training**:
 
@@ -51,21 +51,24 @@ Each layer is a separate, readable TypeScript module:
 | | `src/render/debugOverlay.ts` | Skeletons, zone boxes and raw values for tuning |
 | UI | `src/App.tsx`, `src/ui/*` | Webcam, frame loop, controls, settings panel, caption |
 
-### How features become paint
+### How MediaPipe shapes the final painting
 
-| Signal | Source | Painting effect |
+During a recording, MediaPipe tracks your face and hands locally (no video leaves the browser for this). `src/tracking/sessionSummary.ts` averages the readings over the recording, and when it ends turns them into words that are added to the final prompt, e.g. *"emotional tone from the signer's face: joyful, warm and bright; energy and form from the signer's hands: fast, energetic, sweeping movement; relaxed, open, organic forms"*.
+
+| Reading (session average) | Source | Words added to the final prompt |
 |---|---|---|
-| Hand location in signing space | Hands + pose | **Where** the stroke lands: high signs paint high, side signs paint at the side |
-| Signing zone (neutral / high / low / side) | Hands + pose | Lighter, airier colour high up; deeper, earthier colour low; an accent hue at the sides |
-| Speed | Palm velocity | Stroke width and energy, particle count |
-| Acceleration | Change in velocity | Splatter / droplets |
-| Handshape tension | 3D finger curl | Relaxed open hand gives **organic** marks (round, soft, curved). A tense fist gives **geometric** marks (hard edges, angle-snapped facets, shards) |
-| Finger spread | 3D finger angles | Impasto fingertip trails splay apart or collapse together |
-| Two-hand symmetry | Mirrored position + velocity | **Visual balance**: symmetric signing paints a mirrored echo across the canvas midline |
-| Eyebrow raise / furrow | Face blendshapes | **Colour temperature**: raised brows warm the colour, a furrow cools it |
-| Head tilt | Face mesh eye line | **Lighting contrast**: lightness pushed away from the paper, deeper vignette |
-| Mouth openness | `jawOpen` blendshape | **Texture intensity**: grain, bristle noise, splatter |
-| Sign-Speak meaning *(optional)* | Cloud stream | Slow palette hue drift, warm/cool valence, ambient background wash, and a bloom-ring motif when a phrase becomes final/locked |
+| Smile / frown | `mouthSmile*` / `mouthFrown*` blendshapes | joyful, warm and bright / sorrowful, muted and melancholic |
+| Eyebrow furrow / raise | `browDown*` / `browInnerUp`, `browOuterUp*` | intense and serious, deep shadows / full of wonder and surprise, luminous |
+| Mouth openness | `jawOpen` | expressive and exclamatory |
+| Head tilt | Face mesh eye line | dramatic, dynamic angles |
+| (none of the above) | | calm and composed |
+| Movement energy | Palm speed of both hands | fast, energetic, sweeping / steady, flowing / slow, gentle, deliberate movement |
+| Handshape tension | 3D finger curl | tense, angular, sharp-edged forms / relaxed, open, organic forms |
+| Two-hand symmetry | Mirrored position + velocity | balanced, symmetrical composition |
+| Where the hands were | Signing-space zones | rising, uplifted, skyward / grounded, earthy, low / wide, expansive composition |
+| Finger flutter | Fingertip motion relative to the wrist | flickering, shimmering detail |
+
+Thresholds are at the top of `sessionSummary.ts`. With **Debug** on, the overlay shows the session averages and the final prompt. During the recording itself, the live prompt uses your current expression (warm/cool palette, contrast, texture).
 
 ---
 
@@ -162,7 +165,7 @@ npm run preview    # serve dist/ at http://localhost:4173/SL2A/
 
 | Control | Action |
 |---|---|
-| **● Start video** | Starts a session of **at most 60 seconds** (press **■ Stop** to end early). Brushes paint, and Sign-Speak recognition and the art AI run, only during a session. Between sessions the painting is held as it is, ready for **Save PNG**, and nothing is sent or charged |
+| **● Start video** | Starts a recording of **at most 60 seconds** (press **■ Stop** to end early). Sign-Speak recognition, the art AI and MediaPipe tracking run only during a recording. When it ends, the app waits for the last words and paints **one final image** from the whole transcript plus your facial mood and hand movement (*Painting final…*). Between recordings nothing is sent or charged, and the picture is held for **Save PNG** |
 | **Clear** (or `C`) | Wipe the painting |
 | **Save PNG** | Download the painting (paper + AI layer + paint, no UI) |
 | **Style** | Watercolor Wash · Impasto Oil · Ink Ribbon |
@@ -170,7 +173,6 @@ npm run preview    # serve dist/ at http://localhost:4173/SL2A/
 | **Mirror** | Selfie view: your right hand paints on the right |
 | **Ghost** | Show a faint webcam image behind the paint |
 | **Debug** (or `D`) | Skeletons, torso axes, signing-zone boxes, palm-to-canvas crosshairs and live feature values |
-| **Brushes** | Paint brushstrokes from hand movement (MediaPipe). Off by default: hand tracking is suspended and only the art AI paints, from what you sign |
 | **CC** | Optional caption of what Sign-Speak recognised (off by default) |
 | **AI & keys** | Sign-Speak, fal.ai and Gemini keys; art engine, AI-layer opacity, cost cap, *Generate now* |
 | **Debug → Inject** | With Debug on, type a phrase to feed it through the pipeline as if it were signed |
@@ -199,7 +201,7 @@ Without keys the app runs in **Local-Only MediaPipe Mode**, which is fully funct
 | **fal.ai realtime** | Re-paints a 704 px snapshot of your painting ~2–3 times a second over a WebSocket with [FLUX.2 [klein] realtime](https://fal.ai/models/fal-ai/flux-2/klein/realtime) (`fal-ai/flux-2/klein/realtime`, configurable in `ART` in `src/config.ts`). Your strokes steer composition and colour; what you sign steers the content. If realtime is unavailable it falls back to one image per phrase with `fal-ai/flux/dev/image-to-image`. | [fal.ai/dashboard/keys](https://fal.ai/dashboard/keys) |
 | **Gemini** | One new painting per locked phrase (a few seconds each) with `gemini-3.1-flash-image`, falling back to `gemini-2.5-flash-image`. | [Google AI Studio](https://aistudio.google.com/apikey) |
 
-The prompt puts what you signed first ("a watercolor painting clearly depicting … I want to go to the beach"), and tells the model your brushstrokes are only a loose guide for colour and layout. In realtime mode the previous AI frame is fed back in under your live strokes, so a subject that appears persists and sharpens. *Enhance prompts with Gemini text* (needs a Gemini key) goes further: it rewrites the phrase into a concrete scene ("a child running across golden sand toward turquoise waves") before it is painted. With **Debug** on, the overlay shows what Sign-Speak heard and the exact prompt being sent. Prompts always end with "no text, no letters", so words are not painted into the image.
+The prompt puts what you signed first ("a watercolor painting clearly depicting … I want to go to the beach"), and asks for concrete, recognizable subjects. In realtime mode the previous AI frame is fed back in, so a subject that appears persists and sharpens. When the recording ends, one final painting is made from the whole transcript, with your facial mood and hand movement added (see *How MediaPipe shapes the final painting*). *Enhance prompts with Gemini text* (needs a Gemini key) goes further: it rewrites the phrase into a concrete scene ("a child running across golden sand toward turquoise waves") before it is painted. With **Debug** on, the overlay shows what Sign-Speak heard and the exact prompt being sent. Prompts always end with "no text, no letters", so words are not painted into the image.
 
 **Costs:** Sign-Speak and both art AIs are paid. They run only during a **video session** (toolbar **● Start video**), which stops automatically after 60 seconds (`SESSION.maxSeconds` in `src/config.ts`). Within a session, the *Max requests / min* slider caps art requests (default 30). Set a spending limit on your fal key, and restrict your Gemini key to the Generative Language API and to your site's address in Google Cloud.
 

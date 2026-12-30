@@ -17,6 +17,8 @@ export interface PromptInput {
   mood: Mood;
   /** Optional richer scene description from the Gemini prompt enhancer. */
   scene?: string;
+  /** End of a recording: the signer's facial mood and hand movement, in words. */
+  session?: { mood: string; motion: string } | null;
 }
 
 /**
@@ -31,7 +33,10 @@ export function buildPrompt(p: PromptInput): string {
   else if (p.mood.temperature < -0.3) mood.push('cool blue and violet palette');
   if (p.mood.texture > 0.5) mood.push('energetic, turbulent');
   if (p.mood.contrast > 0.5) mood.push('dramatic lighting');
-  const tail = [...mood, 'painterly fine art', 'no text, no letters, no words, no watermark'].join(', ');
+  const session: string[] = [];
+  if (p.session?.mood) session.push(`emotional tone from the signer's face: ${p.session.mood}`);
+  if (p.session?.motion) session.push(`energy and form from the signer's hands: ${p.session.motion}`);
+  const tail = [...session, ...mood, 'painterly fine art', 'no text, no letters, no words, no watermark'].join(', ');
 
   if (!p.scene?.trim() && !phrase) {
     // Nothing signed yet: let the strokes lead.

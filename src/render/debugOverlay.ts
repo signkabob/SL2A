@@ -15,6 +15,7 @@ import type { SemanticStatus } from '../semantic/signSpeakClient';
 import { fromSigningSpace, signingSpaceToCanvas } from '../tracking/signingSpace';
 import type { FrameFeatures, HandFeatures, Vec2 } from '../tracking/types';
 import type { Mood } from './palette';
+import type { SessionDescription } from '../tracking/sessionSummary';
 
 export interface DebugInfo {
   fps: number;
@@ -31,6 +32,10 @@ export interface DebugInfo {
   heard?: string;
   /** The prompt the art engine currently receives. */
   prompt?: string;
+  /** Facial mood + hand movement of the last recording. */
+  session?: SessionDescription | null;
+  /** The prompt used for the last final painting. */
+  finalPrompt?: string;
 
 }
 
@@ -192,6 +197,16 @@ function drawPanel(ctx: CanvasRenderingContext2D, f: FrameFeatures | null, info:
   for (const e of info.events ?? []) lines.push(...wrap(`ss      ${e}`, 84));
   lines.push(...wrap(`heard   ${info.heard || '-'}`, 84));
   if (info.prompt) lines.push(...wrap(`prompt  ${info.prompt}`, 84));
+  if (info.session) {
+    const s = info.session.stats;
+    const f = (k: string) => (s[k] ?? 0).toFixed(2);
+    lines.push(
+      `session face ${s.faceFrames} frames: smile ${f('smile')} frown ${f('frown')} brow↑ ${f('browRaise')} brow↓ ${f('browFurrow')} mouth ${f('mouth')}`,
+      `        hands ${s.handFrames} frames: energy ${f('energy')} (peak ${f('energyPeak')}) tension ${f('tension')} sym ${f('symmetry')}`,
+      `        zones high ${f('high')} low ${f('low')} side ${f('side')}  flutter ${f('wiggle')}`,
+    );
+  }
+  if (info.finalPrompt) lines.push(...wrap(`final   ${info.finalPrompt}`, 84));
 
 
   const fs = 12 * dpr;
