@@ -346,7 +346,7 @@ export default function App() {
       },
       onLog: (line) => {
         const t = new Date().toLocaleTimeString([], { minute: '2-digit', second: '2-digit' });
-        setSsLog((l) => [...l.slice(-11), `${t}  ${line}`]);
+        setSsLog((l) => [...l.slice(-19), `${t}  ${line}`]);
       },
     });
     setSsLog([]);

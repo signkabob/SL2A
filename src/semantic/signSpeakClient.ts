@@ -143,9 +143,12 @@ export class SignSpeakClient {
       return;
     }
     this.opts.onStatus({ kind: 'connecting' });
+    const log = (l: string) => this.opts.onLog?.(l);
+    log(`${kind} key; requesting a session (${this.opts.model}${this.opts.handsFree ? ', hands-free' : ''})…`);
     try {
       await this.mintSecret();
       if (this.stopped) return;
+      log(`session secret OK (${this.iceServers.length} ICE servers); opening video connection…`);
       await this.openCall();
     } catch (err) {
       if (this.stopped) return;
@@ -193,6 +196,12 @@ export class SignSpeakClient {
     const events = pc.createDataChannel('sign-speak-events');
     this.events = events;
     events.onmessage = (e) => this.onEvent(e.data);
+    const log = (l: string) => this.opts.onLog?.(l);
+    events.onopen = () => {
+      this.channelOpen = true;
+      log('event channel open');
+    };
+    events.onclose = () => !this.stopped && log('event channel closed');
 
     // Audio section first (required by the server), but send no microphone.
     pc.addTransceiver('audio'); // exactly as in the docs; no microphone track is attached
@@ -210,23 +219,79 @@ export class SignSpeakClient {
 
     pc.onconnectionstatechange = () => {
       if (this.stopped) return;
-      if (pc.connectionState === 'failed') this.fail('WebRTC connection failed (a firewall may be blocking it)');
+      log(`connection: ${pc.connectionState}`);
+      if (pc.connectionState === 'failed') this.fail('WebRTC connection failed (a firewall or VPN may be blocking it)');
+    };
+
+    // ICE candidates found after the offer is sent are trickled to the call URL
+    // (PATCH application/trickle-ice-sdpfrag), as in the docs; slow TURN relay
+    // candidates would otherwise never reach Sign-Speak.
+    let offerSent = false;
+    const pending: (RTCIceCandidate | null)[] = [];
+    pc.onicecandidate = (e) => {
+      if (!offerSent) return; // already part of the offer SDP
+      pending.push(e.candidate);
+      this.trickle(pending);
     };
 
     await pc.setLocalDescription(await pc.createOffer());
-    await this.iceGatheringDone(pc, 2500);
+    await this.iceGatheringDone(pc, 3000);
     if (this.stopped) return;
+    offerSent = true;
+    const sdp = pc.localDescription!.sdp;
+    const types = [...sdp.matchAll(/ typ (\w+)/g)].map((m) => m[1]);
+    log(`offer: ${types.length} ICE candidates (${[...new Set(types)].join(', ') || 'none'})${pc.iceGatheringState === 'complete' ? '' : ', more will trickle'}`);
 
     const res = await fetch(`${SIGN_SPEAK.apiBase}/realtime/calls`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${this.clientSecret}`, 'Content-Type': 'application/sdp' },
-      body: pc.localDescription!.sdp,
+      body: sdp,
     });
     if (res.status !== 201) throw new Error(await describeHttpError(res));
+    log('call created; waiting for Sign-Speak…');
     const loc = res.headers.get('Location');
     this.callUrl = loc ? new URL(loc, 'https://api.sign-speak.com').toString() : null;
     await pc.setRemoteDescription({ type: 'answer', sdp: await res.text() });
     this.opts.onStatus({ kind: 'waiting', position: null });
+    this.trickle(pending);
+    // Watchdog: no event channel after 15 s means the media connection never came up.
+    window.setTimeout(() => {
+      if (!this.stopped && !this.channelOpen) {
+        this.fail(
+          `no connection to Sign-Speak after 15 s (ICE ${pc.iceConnectionState}). A firewall, VPN or browser privacy setting may be blocking WebRTC; try another network or browser`,
+        );
+      }
+    }, 15_000);
+  }
+
+  private channelOpen = false;
+
+  /** Sends queued ICE candidates as an SDP fragment (RFC 8840), exactly as the docs show. */
+  private trickle(pending: (RTCIceCandidate | null)[]) {
+    if (!this.callUrl || !this.clientSecret || !this.pc || !pending.length) return;
+    const byMid = new Map<string, string[]>();
+    let done = false;
+    for (const c of pending.splice(0)) {
+      if (!c || !c.candidate) {
+        done = true;
+        continue;
+      }
+      const mid = c.sdpMid ?? '0';
+      if (!byMid.has(mid)) byMid.set(mid, []);
+      byMid.get(mid)!.push(`a=${c.candidate}`);
+    }
+    const lines: string[] = [];
+    for (const [mid, cands] of byMid) {
+      const kind = this.pc.getTransceivers().find((t) => t.mid === mid)?.receiver.track.kind ?? 'audio';
+      lines.push(`m=${kind} 9 UDP/TLS/RTP/SAVPF 0`, `a=mid:${mid}`, ...cands);
+    }
+    if (done) lines.push('a=end-of-candidates');
+    if (!lines.length) return;
+    fetch(this.callUrl, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${this.clientSecret}`, 'Content-Type': 'application/trickle-ice-sdpfrag' },
+      body: lines.join('\r\n') + '\r\n',
+    }).catch(() => {});
   }
 
   /** Wait for ICE gathering so every candidate is in the offer (no trickle needed). */

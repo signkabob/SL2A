@@ -180,12 +180,18 @@ export function SettingsPanel(p: SettingsPanelProps) {
           recognised.
         </p>
         <p className="status">Status: <strong>{semText(p.status)}</strong></p>
-        {p.events.length > 0 && (
-          <details className="events">
-            <summary>Sign-Speak events ({p.events.length})</summary>
-            <pre>{p.events.join('\n')}</pre>
-          </details>
-        )}
+        <details className="events" open={p.events.length > 0}>
+          <summary>Sign-Speak events ({p.events.length})</summary>
+          <pre>
+            {p.events.length
+              ? p.events.join('\n')
+              : !ss.key
+                ? 'No Sign-Speak key set: add one above.'
+                : p.live
+                  ? 'Nothing yet.'
+                  : 'Press ● Start video to connect.'}
+          </pre>
+        </details>
       </details>
 
       <details open>
