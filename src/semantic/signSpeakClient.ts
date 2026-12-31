@@ -232,7 +232,14 @@ export class SignSpeakClient {
     const track = cam.clone();
     this.videoTrack = track;
     try {
-      await track.applyConstraints({ width: { ideal: SIGN_SPEAK.sendWidth }, height: { ideal: SIGN_SPEAK.sendHeight } });
+      // Same shape as the camera picture: asking for 640x480 made browsers cut the sides off
+      // a widescreen picture, and hands signing out there with them.
+      const { width: w, height: h } = track.getSettings();
+      const k = w && h ? Math.min(1, Math.sqrt((SIGN_SPEAK.sendWidth * SIGN_SPEAK.sendHeight) / (w * h))) : 0;
+      const even = (n: number) => 2 * Math.round(n / 2);
+      if (k) await track.applyConstraints({ width: { ideal: even(w! * k) }, height: { ideal: even(h! * k) }, frameRate: { ideal: SIGN_SPEAK.fps } });
+      const sent = track.getSettings();
+      log(`video: camera ${w}x${h}, sent as ${sent.width}x${sent.height}`);
     } catch {
       /* keep the native size */
     }
@@ -467,7 +474,9 @@ function describeEvent(ev: Record<string, any>): string {
     case 'slr.transcript.done': {
       const segs: any[] = ev.segments ?? [];
       const counts = ['final', 'finalizing', 'tentative'].map((k) => segs.filter((x) => (x.status ?? 'final') === k).length);
-      const text = String(ev.text ?? segs.map((x) => x.text).join(' ')).slice(0, 80);
+      // Every update repeats everything signed so far: show the newest part.
+      const all = String(ev.text ?? segs.map((x) => x.text).join(' '));
+      const text = all.length > 80 ? `…${all.slice(-80)}` : all;
       return `${ev.type === 'slr.transcript.done' ? 'done' : 'delta'} "${text}"${ev.type === 'slr.transcript.delta' ? ` (final ${counts[0]}, settling ${counts[1]}, live ${counts[2]})` : ''}`;
     }
     case 'sign_activity_detection.activity':

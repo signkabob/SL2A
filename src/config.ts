@@ -87,7 +87,7 @@ export const SIGN_SPEAK = {
   /** Default word timing: 'eager' locks sooner and corrects less, 'patient' waits and corrects more. */
   eagerness: 'balanced',
   eagernessOptions: ['eager', 'balanced', 'patient'],
-  /** Camera size sent to Sign-Speak (the docs recommend ~640x480 for speed). */
+  /** Camera size sent to Sign-Speak: about this many pixels, in the camera's own shape (the docs recommend ~640x480 for speed). */
   sendWidth: 640,
   sendHeight: 480,
   /** Without hands-free mode, restart the utterance this often to keep it bounded. */

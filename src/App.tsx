@@ -20,6 +20,7 @@ import { MockEngine } from './artai/mockEngine';
 import { buildPrompt, recentSentences } from './artai/promptBuilder';
 import { RateLimiter, type ArtEngine, type ArtStatus, type EngineId } from './artai/types';
 import { lastSentence, PhraseBuffer } from './semantic/phraseBuffer';
+import { drawable, stillSaid } from './semantic/words';
 import { SessionSummary, type SessionDescription } from './tracking/sessionSummary';
 import { PlacementTracker, describeLabel } from './tracking/placement';
 import { SHARED_PROXY_URL, authId, fetchSharedAvailability, requestTicket, type Auth, type SharedAvailability } from './semantic/shared';
@@ -60,8 +61,6 @@ type Phase = { kind: 'intro' } | { kind: 'loading'; message: string } | { kind: 
 /** Art-request tag of the end-of-recording painting (its caption is the last sentence). */
 const FINAL_TAG = -1;
 const NO_FACE: FaceFeatures = { present: false, browRaise: 0, browFurrow: 0, mouthOpen: 0, smile: 0, frown: 0, headTilt: 0, outline: [], mouth: null };
-/** Something to picture yet? Not just "I", "the" or "it is". */
-const drawable = (words: string) => /(?<!\p{L})(?!(?:the|and|are|was|but|for|not|you|she|her|his|him|has|had|its|this|that|they)(?!\p{L}))\p{L}{3,}/iu.test(words);
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 export default function App() {
@@ -230,6 +229,20 @@ export default function App() {
   /** Follow-up frames still to send for the current scene (realtime only). */
   const refineLeft = useRef(0);
 
+  /** The words each scene of this recording was drawn from, by art-request tag. */
+  const drawnFrom = useRef(new Map<number, string>());
+  /**
+   * The AI picture on screen, to feed back in so that the scene evolves instead of restarting
+   * from blank paper. Not if it shows something else: the previous recording, or a guess
+   * Sign-Speak has corrected since (its wrong subject would stay in every later picture).
+   */
+  const pictureSoFar = useRef(() => {
+    const shows = drawnFrom.current.get(captionShown.current);
+    if (shows === undefined || !aiLayer.current?.hasImage || !aiRef.current) return undefined;
+    if (!stillSaid(shows, [...phrases.current.settled().map((s) => s.text), phrases.current.interim].join(' '))) return undefined;
+    return { canvas: aiRef.current, alpha: ART.feedbackAlpha };
+  });
+
   /** Send one image request for the current scene, now (also "Generate now"). */
   const generate = useRef(() => {
     const e = engineRef.current;
@@ -238,8 +251,7 @@ export default function App() {
     const prompt = currentPrompt.current();
     lastPrompt.current = prompt;
     const spec = e.realtime ? e.streamSnapshot : undefined;
-    // Feed the last AI image back in, so the scene evolves instead of restarting from blank paper.
-    const ai = aiLayer.current?.hasImage && aiRef.current ? { canvas: aiRef.current, alpha: ART.feedbackAlpha } : undefined;
+    const ai = pictureSoFar.current();
     e.phrase(prompt, spec ? p.snapshot(spec.size, { ...spec, ai }) : p.snapshot(ART.snapshotSize, { ai }), phraseRef.current.id || undefined);
   });
 
@@ -269,6 +281,7 @@ export default function App() {
       changedAt: performance.now(),
     };
     phraseRef.current = ph;
+    drawnFrom.current.set(id, ph.text);
     const realtime = engineRef.current.realtime;
     const { enhance: enh, gemAuth: ga, context: ctx } = settingsRef.current;
     const second = !opts.live && (!realtime || onPace.current());
@@ -610,6 +623,7 @@ export default function App() {
     phrases.current.clear();
     phraseRef.current = { id: 0, text: '', earlier: '', scene: undefined, changedAt: -Infinity };
     sentences.current.clear();
+    drawnFrom.current.clear();
     captionShown.current = 0;
     scene.current = { settled: [], live: '' };
     lastPrompt.current = '';
@@ -653,7 +667,8 @@ export default function App() {
       const layout = scene ? undefined : plainLayout(said, placed) || undefined;
       const prompt = buildPrompt({ phrase, scene, style, mood: { temperature: 0, contrast: 0, texture: 0 }, session: desc, layout, context: settingsRef.current.context });
       setFinalPrompt(prompt);
-      const ai = aiLayer.current?.hasImage && aiRef.current ? { canvas: aiRef.current, alpha: 1 } : undefined;
+      const last = pictureSoFar.current();
+      const ai = last && { ...last, alpha: 1 };
       await Promise.race([e.final(prompt, p.snapshot(ART.snapshotSize, { ai }), FINAL_TAG), new Promise((r) => setTimeout(r, 60_000))]);
     };
     run()
@@ -693,7 +708,8 @@ export default function App() {
       },
       onLog: (line) => {
         const t = new Date().toLocaleTimeString([], { minute: '2-digit', second: '2-digit' });
-        setSsLog((l) => [...l.slice(-19), `${t}  ${line}`]);
+        // Updates of the words arrive about three times a second: keep only the newest in a row.
+        setSsLog((l) => [...(line.startsWith('delta ') && / {2}delta /.test(l[l.length - 1] ?? '') ? l.slice(0, -1) : l.slice(-19)), `${t}  ${line}`]);
       },
     });
     setSsLog([]);
