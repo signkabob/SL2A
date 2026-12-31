@@ -50,7 +50,7 @@ export function ControlBar(p: ControlBarProps) {
             ? 'Painting final…'
             : p.starting
               ? 'Connecting…'
-              : '● Start video'}
+              : <><span className="rec">●</span> Start video</>}
       </button>
       <button {...tab('save')}>Save</button>
       <button {...tab('settings')}>Settings</button>

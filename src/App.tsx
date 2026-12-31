@@ -762,10 +762,10 @@ export default function App() {
           <h1>SL2A</h1>
           <p className="tagline">Sign, and watch it become paint.</p>
           <p className="muted">
-            Press <strong>● Start video</strong> and sign for up to {SESSION.maxSeconds} seconds. AI reads your signs and
-            turns them into art as you go, then makes one final painting from everything you signed, your facial
-            expression and your movement. While you record, your camera video goes to Sign-Speak to read your signs; the art AI
-            never sees it.
+            Press <strong>Start video</strong> and sign for up to {SESSION.maxSeconds} seconds. The picture follows your
+            signs as you go, and ends as one final painting of everything you signed, your facial expression and your
+            movement. While you record, your camera video goes to Sign-Speak to read your signs. The pictures are made by
+            an AI art service, which never sees your video.
           </p>
           {phase.kind === 'intro' && (
             <button className="primary" onClick={start}>Start camera</button>

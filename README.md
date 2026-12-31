@@ -200,9 +200,21 @@ On phones and tablets, saving opens the share sheet, where *Save Image* / *Save 
 
 ### Art styles
 
-Watercolor, Oil, Ink, 3D Cartoon, Clay, Low-Poly, Paper Cut-Out, Anime, Comic Book, Pixel Art, Stained Glass and Pencil Sketch. The 3D styles are flat pictures that look 3D, not models you can rotate.
+Watercolor, Oil, Ink, 3D Render, Clay, Low-Poly, Paper Cut-Out, Anime, Comic Book, Pixel Art, Stained Glass and Pencil Sketch. The 3D styles are flat pictures that look 3D, not models you can rotate.
 
-To add one: add its entry to `src/render/palette.ts` (name, prompt, paper colour), put its picture in `src/assets/styles/`, and list it in `src/ui/styleThumbs.ts`. The pictures are drawings of one scene in each style; replace a file to use a real painting instead.
+To add one: add its entry to `src/render/palette.ts` (name, prompt, paper colour), put its picture in `src/assets/styles/`, and list it in `src/ui/styleThumbs.ts`. Pictures are 4:3 WebP, about 320 px wide.
+
+Five of the pictures are cropped from museum artworks that the Smithsonian has released into the public domain (CC0, [Smithsonian Open Access](https://www.si.edu/openaccess)):
+
+| Style | Artwork |
+|---|---|
+| Watercolor | Thomas Moran, [*Cliffs of the Rio Virgin, South Utah*](https://collection.cooperhewitt.org/view/objects/asitem/id/21735), 1873. Cooper Hewitt |
+| Oil | Thomas Moran, [*Sunset Cloud, Green River, Wyoming*](https://americanart.si.edu/collections/search/artwork/?id=110308), 1917. Smithsonian American Art Museum |
+| Ink | Unknown artist, [*Landscape with Mt. Fuji*](https://asia.si.edu/object/F1894.32/), late 16th to early 17th century. National Museum of Asian Art |
+| Stained Glass | John La Farge, [*Peonies in the Wind with Kakemono Borders*](https://americanart.si.edu/collections/search/artwork/?id=14200), about 1893. Smithsonian American Art Museum |
+| Pencil Sketch | William Trost Richards, [*Countryside with Trees and Rocks*](https://collection.cooperhewitt.org/view/objects/asitem/id/108488), 1870–85. Cooper Hewitt |
+
+The other seven were made for this app from Blender renders of a mountain landscape.
 
 ---
 

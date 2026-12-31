@@ -1,11 +1,15 @@
 :root {
   color-scheme: dark;
   font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-  --panel: rgba(18, 16, 26, 0.82);
-  --border: rgba(255, 255, 255, 0.12);
-  --text: #f1eef8;
-  --muted: #b9b3c9;
-  --accent: #c04dff;
+  /* Neutral greys, so the art is the only colour on screen. Red means recording. */
+  --panel: #1b1b1c;
+  --control: #29292b;
+  --control-hover: #353538;
+  --border: #3a3a3d;
+  --text: #f2f2f0;
+  --muted: #a9a9a6;
+  --ink: #171718;
+  --record: #c9302c;
   /* Space taken by the bar at the bottom (kept clear of the phone's home indicator). */
   --edge: max(10px, env(safe-area-inset-bottom));
   --bar: calc(var(--edge) + 60px);
@@ -21,43 +25,41 @@ html, body, #root { margin: 0; height: 100%; overflow: hidden; background: #111;
 /* Intro / loading card */
 .intro {
   position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
-  width: min(520px, calc(100% - 32px)); padding: 32px; border-radius: 20px; text-align: center;
-  background: var(--panel); border: 1px solid var(--border); backdrop-filter: blur(12px);
+  width: min(520px, calc(100% - 32px)); padding: 32px; border-radius: 10px;
+  background: var(--panel); border: 1px solid var(--border);
 }
-.intro h1 {
-  margin: 0; font-size: 56px; letter-spacing: 0.08em;
-  background: linear-gradient(90deg, #ff7a59, #c04dff, #2fb7ff); -webkit-background-clip: text; background-clip: text; color: transparent;
-}
-.tagline { font-size: 18px; margin: 4px 0 16px; }
+.intro h1 { margin: 0; font-size: 34px; font-weight: 650; letter-spacing: -0.01em; line-height: 1.1; }
+.tagline { font-size: 18px; margin: 6px 0 16px; }
 .muted { color: var(--muted); line-height: 1.5; font-size: 14px; }
 .loading { color: var(--muted); animation: pulse 1.4s ease-in-out infinite; }
 .error { color: #ff8a8a; }
 @keyframes pulse { 50% { opacity: 0.4; } }
 
 button, select, textarea, input[type='password'], .custom-model {
-  font: inherit; font-size: 13px; color: var(--text); background: rgba(255, 255, 255, 0.06);
-  border: 1px solid var(--border); border-radius: 10px; padding: 7px 12px;
+  font: inherit; font-size: 13px; color: var(--text); background: var(--control);
+  border: 1px solid transparent; border-radius: 6px; padding: 7px 12px;
 }
 button { cursor: pointer; transition: background 0.15s, border-color 0.15s; }
 @media (hover: hover) {
-  button:hover:not(:disabled) { background: rgba(255, 255, 255, 0.14); }
+  button:hover:not(:disabled) { background: var(--control-hover); }
+  button.primary:hover:not(:disabled) { background: #fff; }
 }
 button:disabled { opacity: 0.45; cursor: default; }
-button.on { border-color: var(--accent); background: rgba(192, 77, 255, 0.22); }
-button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-button.primary { font-size: 16px; padding: 12px 28px; background: linear-gradient(90deg, #ff7a59, #c04dff); border: none; margin-top: 8px; }
-select option { background: #1c1a24; }
+button.on { border-color: var(--text); }
+button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus-visible { outline: 2px solid #8ab4f8; outline-offset: 2px; }
+button.primary { font-size: 16px; font-weight: 600; padding: 12px 24px; background: var(--text); color: var(--ink); margin-top: 8px; }
+select option { background: var(--panel); }
 
 /* One-row bar at the bottom: Style, Start, Save, Settings */
 .control-bar {
   position: absolute; left: 50%; bottom: var(--edge); transform: translateX(-50%); z-index: 11;
-  display: flex; align-items: stretch; gap: 6px; width: min(480px, calc(100% - 16px)); height: 52px; padding: 5px; border-radius: 14px;
-  background: var(--panel); border: 1px solid var(--border); backdrop-filter: blur(10px); transition: opacity 0.25s;
+  display: flex; align-items: stretch; gap: 6px; width: min(480px, calc(100% - 16px)); height: 52px; padding: 5px; border-radius: 10px;
+  background: var(--panel); border: 1px solid var(--border); transition: opacity 0.25s;
 }
 .control-bar button { padding: 0 12px; font-size: 14px; white-space: nowrap; }
 .control-bar .live-btn { flex: 1; min-width: 0; }
 .control-bar .style-btn { display: flex; align-items: center; gap: 7px; padding: 0 9px 0 3px; }
-.style-btn img { height: 34px; width: 45px; object-fit: cover; border-radius: 7px; display: block; }
+.style-btn img { height: 34px; width: 45px; object-fit: cover; border-radius: 4px; display: block; }
 .style-btn .caret { font-size: 11px; color: var(--muted); }
 /* With a mouse, the bar steps back while you sign. */
 @media (hover: hover) {
@@ -70,14 +72,14 @@ select option { background: #1c1a24; }
 .sheet {
   position: absolute; left: 50%; bottom: calc(var(--bar) + 2px); transform: translateX(-50%); z-index: 11;
   width: min(480px, calc(100% - 16px)); max-height: calc(100vh - var(--bar) - 24px); overflow-y: auto; overscroll-behavior: contain;
-  padding: 10px; border-radius: 16px; background: rgba(18, 16, 26, 0.94); border: 1px solid var(--border); backdrop-filter: blur(12px);
+  padding: 10px; border-radius: 10px; background: var(--panel); border: 1px solid var(--border);
 }
 @media (max-width: 640px), (max-height: 560px) {
   .sheet { max-height: calc(50vh - var(--bar) - 2px); max-height: calc(50dvh - var(--bar) - 2px); }
 }
 .style-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
-.style-tile { padding: 3px 3px 4px; border-width: 2px; border-color: transparent; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-.style-tile img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 7px; display: block; }
+.style-tile { padding: 3px 3px 4px; border-width: 2px; background: none; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.style-tile img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 3px; display: block; }
 .style-tile span { font-size: 11.5px; line-height: 1.15; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 440px) {
   .control-bar button { padding: 0 9px; font-size: 13.5px; }
@@ -102,33 +104,35 @@ select option { background: #1c1a24; }
 /* What the signer needs to know right now (connecting, waiting, a problem) */
 .status-pill {
   position: absolute; left: 50%; top: max(14px, env(safe-area-inset-top)); transform: translateX(-50%); z-index: 9;
-  width: max-content; max-width: min(620px, 92%); padding: 8px 16px; border-radius: 12px; font-size: 14px; line-height: 1.35; text-align: center;
+  width: max-content; max-width: min(620px, 92%); padding: 8px 16px; border-radius: 8px; font-size: 14px; line-height: 1.35; text-align: center;
   background: var(--panel); border: 1px solid var(--border); pointer-events: none;
 }
-.status-pill.err { background: rgba(140, 34, 54, 0.92); }
+.status-pill.err { background: #7d2422; border-color: transparent; }
 
 /* Settings */
 .settings { padding: 14px 16px; }
 .toggles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
 .toggle { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 11px; font-size: 13.5px; text-align: left; }
-.toggle .knob { flex: none; position: relative; width: 32px; height: 18px; border-radius: 9px; background: rgba(255, 255, 255, 0.18); transition: background 0.15s; }
+.toggle .knob { flex: none; position: relative; width: 32px; height: 18px; border-radius: 9px; background: #57575b; transition: background 0.15s; }
 .toggle .knob::after { content: ''; position: absolute; left: 2px; top: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; transition: transform 0.15s; }
-.toggle.on .knob { background: var(--accent); }
-.toggle.on .knob::after { transform: translateX(14px); }
+.toggle.on { border-color: transparent; }
+.toggle.on .knob { background: var(--text); }
+.toggle.on .knob::after { transform: translateX(14px); background: var(--ink); }
 .wide-btn { width: 100%; margin-top: 8px; padding: 9px 11px; }
-.settings a { color: #d6a2ff; }
-.settings .warn { font-size: 12px; line-height: 1.45; color: #ffe0a6; background: rgba(255, 190, 80, 0.08); border-radius: 8px; padding: 8px 10px; }
+.settings a { color: var(--text); text-underline-offset: 2px; }
+.settings .warn { font-size: 12px; line-height: 1.45; color: #f0d9a8; background: #2e2a20; border-radius: 6px; padding: 8px 10px; }
 .settings form { display: flex; flex-direction: column; gap: 8px; }
 .settings input[type='password'], .custom-model { width: 100%; }
 .settings .row { display: flex; gap: 8px; }
 .check { font-size: 13px; color: var(--muted); display: flex; gap: 6px; align-items: center; }
 .field { display: flex; align-items: center; justify-content: space-between; margin-top: 12px; font-size: 13px; color: var(--muted); }
+.field select { min-width: 0; max-width: 68%; text-overflow: ellipsis; }
 .custom-model { margin-top: 8px; }
 .status { font-size: 12px; color: var(--muted); margin-bottom: 0; line-height: 1.5; }
 
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
-.field input[type='range'] { accent-color: var(--accent); width: 160px; }
+.field input[type='range'] { accent-color: var(--text); width: 160px; }
 
 /* Settings, Advanced */
 .settings details { margin-top: 12px; border-top: 1px solid var(--border); padding-top: 10px; }
@@ -139,7 +143,7 @@ select option { background: #1c1a24; }
 .settings code { font-size: 11.5px; }
 .error.small, .small { font-size: 12px; }
 .settings .error.small { color: #ff9b9b; margin: 6px 0 0; }
-.settings input[type='range'] { accent-color: var(--accent); width: 150px; }
+.settings input[type='range'] { accent-color: var(--text); width: 150px; }
 
 /* AI layer */
 .layer.ai { transition: opacity 0.3s; }
@@ -147,8 +151,8 @@ select option { background: #1c1a24; }
 /* Optional caption */
 .caption {
   position: absolute; left: 50%; bottom: calc(var(--bar) + 14px); transform: translateX(-50%); width: max-content; max-width: min(900px, 92%);
-  padding: 8px 16px; border-radius: 10px; background: rgba(10, 10, 14, 0.55); color: #fff; font-size: 20px;
-  text-align: center; backdrop-filter: blur(6px); pointer-events: none; transition: opacity 1.2s;
+  padding: 8px 16px; border-radius: 4px; background: rgba(0, 0, 0, 0.72); color: #fff; font-size: 20px;
+  text-align: center; pointer-events: none; transition: opacity 1.2s;
 }
 .caption.stale { opacity: 0.35; }
 
@@ -158,20 +162,21 @@ select option { background: #1c1a24; }
 
 /* Video session (cloud) button */
 .live-btn { font-weight: 600; }
-button.live-btn.is-live.is-live { color: #fff; background: #c8324a; border-color: #ff6b81; font-variant-numeric: tabular-nums; }
-button.live-btn:not(.is-live):not(:disabled) { background: linear-gradient(90deg, #d9573a, #9a35d6); border-color: transparent; color: #fff; }
+button.live-btn.is-live.is-live { color: #fff; background: var(--record); font-variant-numeric: tabular-nums; }
+button.live-btn:not(.is-live):not(:disabled) { background: var(--text); color: var(--ink); }
+.live-btn .rec { color: var(--record); }
 .live-btn:disabled { opacity: 0.7; cursor: progress; }
 
 /* Sign-Speak event log */
 .settings details.events { border-top: none; margin-top: 4px; padding-top: 0; }
 .settings details.events summary { font-weight: 400; font-size: 12px; color: var(--muted); }
-.settings details.events pre { font-size: 11px; line-height: 1.4; white-space: pre-wrap; max-height: 180px; overflow: auto; margin: 6px 0 0; color: #cfe; }
+.settings details.events pre { font-size: 11px; line-height: 1.4; white-space: pre-wrap; max-height: 180px; overflow: auto; margin: 6px 0 0; color: var(--muted); }
 
 /* Shared access */
-.shared-note { background: rgba(80, 160, 110, 0.15); border: 1px solid rgba(120, 200, 150, 0.35); border-radius: 8px; padding: 8px 10px; font-size: 13px; }
+.shared-note { background: var(--control); border-radius: 6px; padding: 8px 10px; font-size: 13px; }
 .notice {
   position: absolute; left: 50%; top: 18px; transform: translateX(-50%); width: max-content; max-width: min(720px, 92%); z-index: 20;
-  padding: 10px 16px; border-radius: 10px; background: rgba(160, 40, 60, 0.92); color: #fff; font-size: 15px; cursor: pointer;
+  padding: 10px 16px; border-radius: 8px; background: #7d2422; color: #fff; font-size: 15px; cursor: pointer;
 }
 .turnstile { position: fixed; left: 50%; bottom: 140px; transform: translateX(-50%); z-index: 30; }
 

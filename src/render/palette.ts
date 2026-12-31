@@ -14,7 +14,7 @@ export type StyleId =
   | 'watercolor'
   | 'impasto'
   | 'ink'
-  | 'toon3d'
+  | 'render3d'
   | 'clay'
   | 'lowpoly'
   | 'papercut'
@@ -70,10 +70,10 @@ const PRESETS: StylePreset[] = [
     grain: 0.4,
   },
   {
-    id: 'toon3d',
-    name: '3D Cartoon',
-    prompt: 'a polished 3D animated-film render, rounded friendly shapes, detailed materials, soft global illumination, real depth',
-    finish: 'high-quality 3D render, cinematic lighting',
+    id: 'render3d',
+    name: '3D Render',
+    prompt: 'a cinematic 3D render, realistic detailed materials, soft global illumination, real depth',
+    finish: 'high-end film-quality 3D render, natural lighting',
     paper: '#dce8f4',
     paperLightness: 92,
     grain: 0,
