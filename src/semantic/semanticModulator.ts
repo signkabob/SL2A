@@ -1,5 +1,5 @@
 /**
- * SEMANTIC MODULATOR: turns recognised ASL into *mood* for the local painter.
+ * SEMANTIC MODULATOR: turns recognised ASL into *mood* for the paper.
  * (The words themselves drive the art AI via PhraseBuffer + promptBuilder, and
  * appear on screen only if the optional caption is turned on.)
  *
@@ -7,21 +7,12 @@
  *                  same sign always nudges the palette the same way
  *   valence        a tiny lexicon of emotional words -> warm (+) / cool (−) tint
  *   confidence     how strongly the ambient wash shows
- *   arousal        rate of locked phrases -> wash pulse & turbulence
- *   lock motif     when a segment becomes `finished` (final/locked) we queue a
- *                  visual motif (a bloom ring) in the painter
+ *   arousal        rate of locked phrases -> wash pulse
  *
  * Interim (unfinished) results only nudge things gently; locked results commit.
  */
 
 import type { RecognitionResult } from './signSpeakClient';
-
-export interface MotifEvent {
-  /** Hue of the motif, degrees. */
-  hue: number;
-  /** 0..1 strength (from confidence). */
-  strength: number;
-}
 
 export interface SemanticState {
   /** True when a cloud stream is feeding us. */
@@ -62,7 +53,6 @@ export class SemanticModulator {
   public state: SemanticState = { active: false, hueShift: 0, valence: 0, arousal: 0, wash: 0 };
   private target = { hueShift: 0, valence: 0, wash: 0 };
   private lockTimes: number[] = [];
-  private motifs: MotifEvent[] = [];
   /** Hashes (not text!) of segments already committed, to de-duplicate repeats. */
   private committed = new Set<number>();
 
@@ -109,7 +99,6 @@ export class SemanticModulator {
       this.target.valence = 0.6 * this.target.valence + 0.4 * valence;
       this.target.wash = 0.35 + 0.5 * conf;
       this.lockTimes.push(nowMs);
-      this.motifs.push({ hue, strength: conf });
     }
   }
 
@@ -126,12 +115,5 @@ export class SemanticModulator {
     // Arousal = locked phrases in the last 10 s, saturating at 4.
     this.lockTimes = this.lockTimes.filter((t) => nowMs - t < 10_000);
     s.arousal += (Math.min(1, this.lockTimes.length / 4) - s.arousal) * k;
-  }
-
-  /** Painter pulls queued motifs each frame. */
-  takeMotifs(): MotifEvent[] {
-    const m = this.motifs;
-    this.motifs = [];
-    return m;
   }
 }

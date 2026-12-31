@@ -1,5 +1,5 @@
 /**
- * AI layer: a canvas between the paper and the live paint. Generated images
+ * AI layer: a canvas over the paper. Generated images
  * crossfade in (fast for realtime frames, slow for one-off images) and are
  * stretched to the canvas (snapshots are taken at the canvas aspect ratio).
  */
@@ -28,8 +28,13 @@ export class AiLayer {
     return !!this.cur;
   }
 
-  show(url: string, fadeMs: number): void {
+  /** Crossfade to this image. Resolves once it has loaded and starts showing (or failed). */
+  show(url: string, fadeMs: number): Promise<void> {
     const img = new Image();
+    const settled = new Promise<void>((resolve) => {
+      img.addEventListener('load', () => resolve());
+      img.addEventListener('error', () => resolve());
+    });
     img.crossOrigin = 'anonymous'; // keeps the canvas exportable (fal CDN sends CORS headers)
     img.decoding = 'async';
     const my = ++this.token;
@@ -49,6 +54,7 @@ export class AiLayer {
       img.addEventListener('error', free);
     }
     img.src = url;
+    return settled;
   }
 
   clear(): void {

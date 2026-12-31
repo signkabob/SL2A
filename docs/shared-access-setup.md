@@ -96,7 +96,7 @@ GitHub never shows a secret again after you save it; that's normal.
 Then **Actions** → **Deploy to GitHub Pages** → **Run workflow** → `main`.
 
 ### C4. Try it
-Open signkabob.github.io/SL2A in a private window (so no keys of your own are stored), start the camera, open **AI & keys**: it should say **Free shared access is on for …**. Press **● Start video** and sign.
+Open signkabob.github.io/SL2A in a private window (so no keys of your own are stored), start the camera, open **Settings → Advanced**: it should say **Free shared access is on for …**. Press **● Start video** and sign.
 
 ---
 

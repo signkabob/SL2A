@@ -1,11 +1,11 @@
 /**
- * App: owns the webcam, wires the three layers together, and runs the frame loop.
+ * App: owns the webcam, wires the layers together, and runs the frame loop.
  *
- *   webcam ─► LandmarkTracker ─► FeatureExtractor ─► Painter            (local, every frame)
- *        └──► SignSpeakClient ─► PhraseBuffer ─┬─► SemanticModulator (mood) ─► Painter
- *             (cloud, optional)                └─► promptBuilder ─► art engine (fal / Gemini) ─► AiLayer
+ *   webcam ─► SignSpeakClient ─► PhraseBuffer ─► promptBuilder ─► art engine (fal / Gemini) ─► AiLayer
+ *        └──► LandmarkTracker ─► face mood, hand movement, sign placement ─► the prompts (local)
  *
- * The art engines receive snapshots of the painting (never the camera).
+ * The art engines receive snapshots of the picture (never the camera), and the
+ * ArtRecorder films that same picture for "Save video" (also never the camera).
  *
  * Per-frame work happens in refs, outside React state, so React only re-renders
  * when UI controls change.
@@ -19,13 +19,14 @@ import { enhanceWithGemini, GeminiEngine } from './artai/geminiEngine';
 import { MockEngine } from './artai/mockEngine';
 import { buildPrompt } from './artai/promptBuilder';
 import { RateLimiter, type ArtEngine, type ArtStatus, type EngineId } from './artai/types';
-import { PhraseBuffer } from './semantic/phraseBuffer';
+import { lastSentence, PhraseBuffer } from './semantic/phraseBuffer';
 import { SessionSummary, type SessionDescription } from './tracking/sessionSummary';
 import { PlacementTracker, describeLabel } from './tracking/placement';
 import { SHARED_PROXY_URL, authId, fetchSharedAvailability, requestTicket, type Auth, type SharedAvailability } from './semantic/shared';
 import { composeInstruction, plainLayout, type SignedPhrase } from './artai/sceneComposer';
 import { computeMood } from './render/palette';
 import { Caption } from './ui/Caption';
+import { ArtRecorder, drawCaption, videoType } from './render/artRecorder';
 import { drawDebug } from './render/debugOverlay';
 import { Painter } from './render/painter';
 import type { StyleId } from './render/palette';
@@ -34,11 +35,19 @@ import { SemanticModulator } from './semantic/semanticModulator';
 import { SignSpeakClient, toRecognitionResult, type SemanticStatus } from './semantic/signSpeakClient';
 import { FeatureExtractor } from './tracking/features';
 import { LandmarkTracker } from './tracking/landmarkTracker';
-import type { FrameFeatures } from './tracking/types';
-import { ControlBar } from './ui/ControlBar';
+import type { FaceFeatures, FrameFeatures } from './tracking/types';
+import { ControlBar, type Sheet } from './ui/ControlBar';
+import { fileName, saveFile } from './ui/saveFile';
+import { SaveMenu, type VideoState } from './ui/SaveMenu';
 import { SettingsPanel } from './ui/SettingsPanel';
+import { StylePicker } from './ui/StylePicker';
 
-const MOCK_ART = new URLSearchParams(window.location.search).has('mockart');
+const PARAMS = new URLSearchParams(window.location.search);
+const MOCK_ART = PARAMS.has('mockart');
+/** Troubleshooting overlay: open the page with ?debug (then D toggles it). */
+const DEBUG = PARAMS.has('debug');
+/** Video format this browser can record (null: none). */
+const VIDEO_TYPE = videoType();
 const ENGINES: EngineId[] = ['off', 'fal', 'gemini', ...(MOCK_ART ? (['mock'] as EngineId[]) : [])];
 const loadKeys = (): Record<Provider, { key: string; source: ReturnType<typeof loadKey>['source'] }> => ({
   signspeak: loadKey('signspeak'),
@@ -48,15 +57,14 @@ const loadKeys = (): Record<Provider, { key: string; source: ReturnType<typeof l
 
 type Phase = { kind: 'intro' } | { kind: 'loading'; message: string } | { kind: 'running' } | { kind: 'error'; message: string };
 
-/** Art-request tag of the end-of-recording painting (its caption replays the recording's sentences). */
+/** Art-request tag of the end-of-recording painting (its caption is the last sentence). */
 const FINAL_TAG = -1;
-/** Scene entry for words still being signed (instant drawing). */
-const LIVE_KEY = '__live';
+const NO_FACE: FaceFeatures = { present: false, browRaise: 0, browFurrow: 0, mouthOpen: 0, smile: 0, frown: 0, headTilt: 0, outline: [], mouth: null };
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 export default function App() {
   const videoRef = useRef<HTMLVideoElement>(null);
   const bgRef = useRef<HTMLCanvasElement>(null);
-  const paintRef = useRef<HTMLCanvasElement>(null);
   const debugRef = useRef<HTMLCanvasElement>(null);
   const aiRef = useRef<HTMLCanvasElement>(null);
 
@@ -71,24 +79,25 @@ export default function App() {
   const limiter = useRef(new RateLimiter(ART.defaultMaxPerMinute));
   /** Face + hand readings of the current recording. */
   const summary = useRef(new SessionSummary());
-  /** Every phrase locked during the current recording (the phrase buffer keeps only the last few). */
-  const sessionText = useRef<SignedPhrase[]>([]);
+  /** Everything signed during the current recording, one entry per sentence. */
+  const phrases = useRef<PhraseBuffer>(null!);
   /** Where signs were placed in signing space during the current recording. */
   const placements = useRef(new PlacementTracker());
   const recStart = useRef(0);
   /** Current locked phrase and (optional) enhanced scene, read by the frame loop. */
   const phraseRef = useRef({ id: 0, text: '', scene: '' as string | undefined, changedAt: -Infinity });
-  /** Each locked sentence by id: art requests carry the id, and its caption shows when its scene arrives. */
+  /** The newest sentence of each scene by id: art requests carry the id, and its caption shows when its scene arrives. */
   const sentences = useRef(new Map<number, string>());
   const sentenceSeq = useRef(0);
 
   const [phase, setPhase] = useState<Phase>({ kind: 'intro' });
   const [preset, setPreset] = useState<StyleId>('watercolor');
   const [mirror, setMirror] = useState(true);
-  const [ghost, setGhost] = useState(false);
-  const [debug, setDebug] = useState(false);
-  const [decay, setDecay] = useState<number>(PAINT.defaultDecaySeconds);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [ghost, setGhost] = useState(() => loadPref<string>('ghost', '1') === '1');
+  const [debug, setDebug] = useState(DEBUG);
+  /** Pop-up open above the bar. */
+  const [sheet, setSheet] = useState<Sheet>(null);
+  const [video, setVideo] = useState<VideoState>(VIDEO_TYPE ? 'none' : 'unsupported');
   const [keys, setKeys] = useState(loadKeys);
   /** Instant drawing: redraw from words still being signed, before a sentence settles. */
   const [instant, setInstant] = useState(() => loadPref<string>('instant', '1') === '1');
@@ -161,6 +170,12 @@ export default function App() {
     (engine === 'gemini' && usesShared('gemini')) ||
     (enhance && engine !== 'off' && usesShared('gemini'));
 
+  /** Can a recording do anything? (Sign recognition, or at least an art engine, is reachable.) */
+  const canRecord =
+    !!keys.signspeak.key || !!sharedAvail?.signspeak || engine === 'mock' || ((engine === 'fal' || engine === 'gemini') && (!!keys[engine].key || !!sharedAvail?.[engine]));
+  const canRecordRef = useRef(canRecord);
+  canRecordRef.current = canRecord;
+
   // Mirror UI state into refs read by the frame loop.
   const debugOn = useRef(debug);
   const mirrorOn = useRef(mirror);
@@ -170,21 +185,21 @@ export default function App() {
   semStatusRef.current = semStatus;
   const liveRef = useRef(live);
   liveRef.current = live;
-  const settingsRef = useRef({ preset, enhance, gemAuth, maxPerMin, instant, context });
-  settingsRef.current = { preset, enhance, gemAuth, maxPerMin, instant, context };
+  const settingsRef = useRef({ preset, enhance, gemAuth, maxPerMin, instant, context, aiOpacity, caption });
+  settingsRef.current = { preset, enhance, gemAuth, maxPerMin, instant, context, aiOpacity, caption };
+  const captionRef = useRef(captionText);
+  captionRef.current = captionText;
 
   /**
    * The live scene of the current recording: every sentence so far, in order, as soon
-   * as it settles (and updated if its final text differs). It adds up until the
-   * recording stops; the next recording starts fresh.
+   * as it settles (and updated if its final text differs), plus the words still being
+   * signed. It adds up until the recording stops; the next recording starts fresh.
    */
-  const scene = useRef<{ key: string; text: string }[]>([]);
-  /** What was signed so far, with timing where known (finals), for the layout words. */
+  const scene = useRef<{ settled: string[]; live: string }>({ settled: [], live: '' });
+  /** What was signed so far, with timing where known, for the layout words. */
   const saidSoFar = (): SignedPhrase[] => {
-    const finals = sessionText.current;
-    const known = new Set(finals.map((f) => f.text));
-    const now = performance.now();
-    return [...finals, ...scene.current.filter((s) => !known.has(s.text)).map((s) => ({ text: s.text, span: null, lockedAt: now }))];
+    const { live: words } = scene.current;
+    return [...phrases.current.settled(), ...(words ? [{ text: words, span: null, lockedAt: performance.now() }] : [])];
   };
 
   /**
@@ -226,13 +241,13 @@ export default function App() {
   /** A sentence settled or changed (or, with instant drawing, the words being signed did): the scene changes now. */
   const changeScene = useRef((opts: { live?: boolean } = {}) => {
     const id = ++sentenceSeq.current;
-    const latestSentence = scene.current[scene.current.length - 1]?.text ?? '';
-    sentences.current.set(id, opts.live ? `${latestSentence}…` : latestSentence);
+    const { settled, live: words } = scene.current;
+    sentences.current.set(id, opts.live ? `${lastSentence(words)}…` : lastSentence(settled[settled.length - 1] ?? ''));
     if (!engineRef.current) {
       captionForImage.current(id); // no art engine: no scene to wait for
       return;
     }
-    const ph = { id, text: scene.current.map((s) => s.text).join(' '), scene: undefined as string | undefined, changedAt: performance.now() };
+    const ph = { id, text: [...settled, words].filter(Boolean).join(' '), scene: undefined as string | undefined, changedAt: performance.now() };
     phraseRef.current = ph;
     // Words still being signed: one quick frame, no follow-up and no Gemini (they will change).
     refineLeft.current = engineRef.current.realtime && !opts.live ? ART.fal.refineFrames : 0;
@@ -250,40 +265,28 @@ export default function App() {
       });
     }
   });
-  /** Upsert a sentence of the live scene; true if it is new or its text changed. */
-  const upsertScene = (key: string, text: string): boolean => {
-    // A settled sentence supersedes the words-being-signed entry it grew from.
-    if (key !== LIVE_KEY) scene.current = scene.current.filter((s) => s.key !== LIVE_KEY);
-    const i = scene.current.findIndex((s) => s.key === key);
-    if (i >= 0 && scene.current[i].text === text) return false;
-    if (i >= 0) scene.current[i] = { key, text };
-    else scene.current.push({ key, text });
-    return true;
-  };
-
   // ---- Captions: one sentence at a time, shown when the art changes scene ----
-  const captionTimers = useRef<number[]>([]);
+  const captionTimer = useRef(0);
   const captionShown = useRef(0);
-  /** Show these sentences one after another (3.5 s each), then dim the last one. */
-  const showCaption = useRef((lines: string[]) => {
-    captionTimers.current.forEach((t) => window.clearTimeout(t));
-    captionTimers.current = [];
-    lines.forEach((text, i) => {
-      captionTimers.current.push(window.setTimeout(() => setCaptionText({ text, fresh: true }), i * 3500));
-    });
-    captionTimers.current.push(window.setTimeout(() => setCaptionText((c) => ({ ...c, fresh: false })), (lines.length - 1) * 3500 + 6000));
+  const setCaptionNow = useRef((c: { text: string; fresh: boolean }) => {
+    captionRef.current = c; // the video recorder reads it before React re-renders
+    setCaptionText(c);
   });
-  /** An art image arrived for sentence `tag`: caption it if it is a new scene (not every realtime frame). */
+  const clearCaption = useRef(() => {
+    window.clearTimeout(captionTimer.current);
+    setCaptionNow.current({ text: '', fresh: false });
+  });
+  /** An art image arrived for scene `tag`: caption it if it is a new scene (not every realtime frame). */
   const captionForImage = useRef((tag?: number) => {
     if (tag === undefined || tag === captionShown.current) return;
+    if (tag !== FINAL_TAG && !liveRef.current) return; // an image still on its way when the recording stopped
     captionShown.current = tag;
-    if (tag === FINAL_TAG) {
-      const lines = sessionText.current.map((s) => s.text);
-      if (lines.length) showCaption.current(lines);
-      return;
-    }
-    const text = sentences.current.get(tag);
-    if (text) showCaption.current([text]);
+    const said = phrases.current.settled();
+    const text = tag === FINAL_TAG ? lastSentence(said[said.length - 1]?.text ?? '') : sentences.current.get(tag);
+    if (!text) return;
+    window.clearTimeout(captionTimer.current);
+    setCaptionNow.current({ text, fresh: true });
+    captionTimer.current = window.setTimeout(() => setCaptionNow.current({ text, fresh: false }), 6000);
   });
 
   // ---- Instant drawing: redraw from the words still being signed ----------
@@ -302,33 +305,81 @@ export default function App() {
       if (!liveRef.current || limiter.current.remaining() <= L.reserve) return;
       lastLiveDrawn.current = words;
       lastLiveAt.current = performance.now();
-      upsertScene(LIVE_KEY, words);
+      scene.current.live = words;
       changeScene.current({ live: true });
     }, wait);
   });
 
-  const phrases = useRef<PhraseBuffer>(null!);
   if (!phrases.current) {
     phrases.current = new PhraseBuffer(
-      (_phrase, newText, result, span) => {
-        // Locked: mood motifs, and the transcript of the final painting.
-        modulator.current.ingest(result, performance.now());
-        sessionText.current.push({ text: newText, span, lockedAt: performance.now() });
-      },
-      (key, text) => {
-        // Settling (or its final text differs): the live scene changes now.
+      (result) => modulator.current.ingest(result, performance.now()), // a sentence locked: mood
+      () => {
+        // A sentence settled, or was corrected: the live scene changes now.
         if (!liveRef.current) return; // words arriving after the recording go into the final painting only
-        // One-image engines (Gemini, fal fallback) change once per sentence, on its first version.
-        const oneShot = engineRef.current && !engineRef.current.realtime;
-        const known = scene.current.some((s) => s.key === key);
+        const settled = phrases.current.settled().map((s) => s.text);
+        const isNew = settled.length > scene.current.settled.length;
+        scene.current = { settled, live: '' }; // the settled sentence replaces the words it grew from
         window.clearTimeout(liveTimer.current);
         lastLiveDrawn.current = '';
-        if (!upsertScene(key, text) || (oneShot && known)) return;
+        // One-image engines (Gemini, fal fallback) change once per sentence, on its first version.
+        const oneShot = engineRef.current && !engineRef.current.realtime;
+        if (!settled.length || (oneShot && !isNew)) return;
         changeScene.current();
       },
       (words) => onLiveWords.current(words),
     );
   }
+
+  // ---- Video of the art, for "Save video" ------------------------------------
+  const recorder = useRef<ArtRecorder | null>(null);
+  const videoBlob = useRef<Blob | null>(null);
+  /** Resolves when the final painting has loaded and starts to appear. */
+  const finalShown = useRef<Promise<void> | null>(null);
+  const startVideo = useRef(() => {
+    recorder.current?.cancel();
+    recorder.current = null;
+    videoBlob.current = null;
+    finalShown.current = null;
+    if (!VIDEO_TYPE) return;
+    try {
+      recorder.current = new ArtRecorder(
+        VIDEO_TYPE,
+        (ctx, w, h) => {
+          const { aiOpacity: alpha, caption: on } = settingsRef.current;
+          painter.current?.drawTo(ctx, w, h, aiRef.current ? { canvas: aiRef.current, alpha } : undefined);
+          const c = captionRef.current;
+          if (on && c.text) drawCaption(ctx, w, h, c.text, c.fresh ? 1 : 0.35);
+        },
+        () => ({ width: painter.current?.width ?? 1, height: painter.current?.height ?? 1 }),
+      );
+      setVideo('making');
+    } catch (err) {
+      console.warn('[video]', err);
+      setVideo('unsupported');
+    }
+  });
+  /** The final painting is done (or failed): film it appearing, hold it, and finish the video. */
+  const finishVideo = useRef(async () => {
+    const rec = recorder.current;
+    if (!rec) return;
+    if (finalShown.current) await Promise.race([finalShown.current, sleep(8000)]);
+    if (recorder.current !== rec) return; // a new recording started
+    if (!rec.started && !finalShown.current) {
+      // No picture was made: nothing to film.
+      recorder.current = null;
+      rec.cancel();
+      setVideo('none');
+      return;
+    }
+    rec.roll();
+    await sleep(ART.crossfadeMs.single + ART.videoHoldMs);
+    if (recorder.current !== rec) return;
+    const blob = await rec.stop();
+    if (recorder.current !== rec) return;
+    recorder.current = null;
+    videoBlob.current = blob;
+    setVideo(blob ? 'ready' : 'none');
+  });
 
   // ---- Shared access: what the SL2A proxy offers ----------------------------
   useEffect(() => {
@@ -344,7 +395,7 @@ export default function App() {
 
   // ---- Painter lifetime + resize -----------------------------------------
   useEffect(() => {
-    const p = new Painter(bgRef.current!, paintRef.current!);
+    const p = new Painter(bgRef.current!);
     painter.current = p;
     const ai = new AiLayer(aiRef.current!);
     aiLayer.current = ai;
@@ -362,12 +413,6 @@ export default function App() {
   }, []);
 
   useEffect(() => painter.current?.setPreset(preset), [preset]);
-  useEffect(() => {
-    if (painter.current) painter.current.mirror = mirror;
-  }, [mirror]);
-  useEffect(() => {
-    if (painter.current) painter.current.decaySeconds = decay;
-  }, [decay]);
   useEffect(() => {
     if (!debug) debugRef.current?.getContext('2d')?.clearRect(0, 0, debugRef.current.width, debugRef.current.height);
   }, [debug]);
@@ -409,12 +454,12 @@ export default function App() {
       // 2. Semantic easing (no-op visually when inactive).
       modulator.current.update(dt, now);
 
-      // 3. Paper + semantic wash (no brushstrokes: MediaPipe feeds the final prompt instead).
-      if (liveRef.current) p.frame(null, modulator.current.state, modulator.current.takeMotifs(), dt);
-      else p.hold(modulator.current.state);
+      // 3. Paper + semantic wash.
+      p.frame(modulator.current.state, computeMood(NO_FACE, modulator.current.state), dt);
 
-      // 4. Art AI crossfade. (Frames are sent on scene changes, not continuously.)
+      // 4. Art AI crossfade (frames are sent on scene changes, not continuously), then film it.
       aiLayer.current?.update(dt);
+      recorder.current?.frame(now);
 
       // 5. Debug overlay.
       if (debugOn.current && debugRef.current) {
@@ -473,6 +518,7 @@ export default function App() {
 
   useEffect(
     () => () => {
+      recorder.current?.cancel();
       tracker.current?.close();
       stream.current?.getTracks().forEach((t) => t.stop());
     },
@@ -509,6 +555,12 @@ export default function App() {
       return;
     }
     if (startingRef.current) return;
+    if (!canRecordRef.current) {
+      showNotice.current("Sign recognition can't be reached right now. Reload the page to try again, or add your own keys in Settings, under Advanced.");
+      setSheet('settings');
+      return;
+    }
+    setSheet(null);
     // Shared access: one ticket per recording (bot check + per-visitor and daily limits).
     let t: string | null = null;
     if (needsTicket.current()) {
@@ -527,15 +579,14 @@ export default function App() {
     summary.current.reset();
     placements.current.reset();
     recStart.current = performance.now();
-    sessionText.current = [];
     phrases.current.clear();
     phraseRef.current = { id: 0, text: '', scene: undefined, changedAt: -Infinity };
     sentences.current.clear();
     captionShown.current = 0;
-    scene.current = [];
+    scene.current = { settled: [], live: '' };
     lastPrompt.current = '';
-    captionTimers.current.forEach((t) => window.clearTimeout(t));
-    setCaptionText({ text: '', fresh: false });
+    clearCaption.current();
+    startVideo.current();
     setLiveUntil(Date.now() + SESSION.maxSeconds * 1000);
   }, []);
 
@@ -545,6 +596,8 @@ export default function App() {
   useEffect(() => {
     if (!finalizing) return;
     let cancelled = false;
+    recorder.current?.pause(); // the wait for the final painting isn't filmed
+    window.clearTimeout(liveTimer.current);
     const desc = summary.current.describe();
     setLastSummary(desc);
     placements.current.finish();
@@ -556,7 +609,7 @@ export default function App() {
       const e = engineRef.current;
       const p = painter.current;
       if (cancelled || !e || !p) return;
-      const said = sessionText.current;
+      const said = phrases.current.settled();
       const phrase = said.map((s) => s.text).join(' ').trim();
       const { enhance: enh, gemAuth: ga, preset: style } = settingsRef.current;
       // Gemini composes one scene from the words, where they were placed, and the mood.
@@ -571,7 +624,14 @@ export default function App() {
       const ai = aiLayer.current?.hasImage && aiRef.current ? { canvas: aiRef.current, alpha: 1 } : undefined;
       await Promise.race([e.final(prompt, p.snapshot(ART.snapshotSize, { ai }), FINAL_TAG), new Promise((r) => setTimeout(r, 60_000))]);
     };
-    run().finally(() => !cancelled && setFinalizing(false));
+    run()
+      .catch((err) => console.warn('[final painting]', err))
+      .finally(() => {
+        if (cancelled) return;
+        captionForImage.current(FINAL_TAG); // in case no final painting arrived
+        setFinalizing(false);
+        void finishVideo.current();
+      });
     return () => {
       cancelled = true;
     };
@@ -621,12 +681,14 @@ export default function App() {
     }
     const auth = engine === 'fal' ? falAuth : engine === 'gemini' ? gemAuth : null;
     if (engine !== 'mock' && !auth) {
-      setArtStatus({ kind: 'error', message: `add a ${engine === 'fal' ? 'fal.ai' : 'Gemini'} key below` });
+      setArtStatus({ kind: 'error', message: `add a ${engine === 'fal' ? 'fal.ai' : 'Gemini'} key in Settings, under Advanced` });
       return;
     }
     const cb = {
       onImage: (url: string, realtime: boolean, tag?: number) => {
-        aiLayer.current?.show(url, realtime ? ART.crossfadeMs.realtime : ART.crossfadeMs.single);
+        const shown = aiLayer.current?.show(url, realtime ? ART.crossfadeMs.realtime : ART.crossfadeMs.single);
+        if (tag === FINAL_TAG && shown) finalShown.current = shown;
+        else void shown?.then(() => liveRef.current && recorder.current?.roll()); // film from the first picture on
         captionForImage.current(tag);
         // Realtime: a follow-up frame (fed back the image just received) sharpens the new scene.
         if (realtime && tag !== undefined && tag === phraseRef.current.id && refineLeft.current > 0 && liveRef.current) {
@@ -646,16 +708,13 @@ export default function App() {
   }, [engineOn, engine, authId(engine === 'fal' ? falAuth : engine === 'gemini' ? gemAuth : null)]);
 
   // ---- Actions --------------------------------------------------------------
+  /** Clears the picture only: during a recording, what was signed so far still counts. */
   const clearAll = useCallback(() => {
-    painter.current?.clear();
     aiLayer.current?.clear();
-    phrases.current.clear();
-    phraseRef.current = { id: 0, text: '', scene: undefined, changedAt: -Infinity };
-    captionTimers.current.forEach((t) => window.clearTimeout(t));
-    setCaptionText({ text: '', fresh: false });
+    clearCaption.current();
   }, []);
 
-  const save = useCallback(async () => {
+  const savePicture = useCallback(async () => {
     let blob: Blob | null | undefined;
     try {
       blob = await painter.current?.exportPNG(aiRef.current ? { canvas: aiRef.current, alpha: aiOpacity } : undefined);
@@ -663,21 +722,22 @@ export default function App() {
       // A cross-origin AI image without CORS headers taints the canvas: save without it.
       blob = await painter.current?.exportPNG();
     }
-    if (!blob) return;
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `sl2a-painting-${new Date().toISOString().replace(/[:.]/g, '-')}.png`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    if (blob) await saveFile(blob, fileName('painting', 'png'));
   }, [aiOpacity]);
+  const saveVideo = useCallback(async () => {
+    const blob = videoBlob.current;
+    if (blob) await saveFile(blob, fileName('video', blob.type.includes('mp4') ? 'mp4' : 'webm'));
+  }, []);
 
   const [injectDraft, setInjectDraft] = useState('');
+  const status = statusText(semStatus, artStatus);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
-      if (e.key === 'd' || e.key === 'D') setDebug((d) => !d);
+      if (e.key === 'Escape') setSheet(null);
+      const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement;
+      if (typing || e.ctrlKey || e.metaKey || e.altKey) return; // e.g. Ctrl+C must not clear
+      if (DEBUG && (e.key === 'd' || e.key === 'D')) setDebug((d) => !d);
       if (e.key === 'c' || e.key === 'C') clearAll();
     };
     window.addEventListener('keydown', onKey);
@@ -687,15 +747,14 @@ export default function App() {
   return (
     <div className="app">
       <canvas ref={bgRef} className="layer" />
+      <canvas ref={aiRef} className="layer ai" style={{ opacity: aiOpacity }} />
       <video
         ref={videoRef}
         className="layer ghost"
-        style={{ opacity: ghost ? 0.22 : 0, transform: mirror ? 'scaleX(-1)' : 'none' }}
+        style={{ opacity: ghost && phase.kind === 'running' ? 0.22 : 0, transform: mirror ? 'scaleX(-1)' : 'none' }}
         playsInline
         muted
       />
-      <canvas ref={aiRef} className="layer ai" style={{ opacity: aiOpacity }} />
-      <canvas ref={paintRef} className="layer" />
       <canvas ref={debugRef} className="layer debug" style={{ display: debug ? 'block' : 'none' }} />
 
       {phase.kind !== 'running' && (
@@ -703,10 +762,10 @@ export default function App() {
           <h1>SL2A</h1>
           <p className="tagline">Sign, and watch it become paint.</p>
           <p className="muted">
-            Press <strong>● Start video</strong> and sign for up to {SESSION.maxSeconds} seconds. Sign-Speak recognises
-            what you sign and an art AI (fal.ai or Gemini) paints it. Your face and hands are also read{' '}
-            <strong>locally in your browser</strong>: when the recording ends, your facial mood and the energy of your
-            signing are added to the prompt for one final painting. Add keys under <em>AI &amp; keys</em>.
+            Press <strong>● Start video</strong> and sign for up to {SESSION.maxSeconds} seconds. AI reads your signs and
+            turns them into art as you go, then makes one final painting from everything you signed, your facial
+            expression and your movement. While you record, your camera video goes to Sign-Speak to read your signs; the art AI
+            never sees it.
           </p>
           {phase.kind === 'intro' && (
             <button className="primary" onClick={start}>Start camera</button>
@@ -721,39 +780,35 @@ export default function App() {
         </div>
       )}
 
+      {phase.kind === 'running' && caption && <Caption {...captionText} />}
+      {phase.kind === 'running' && status && (
+        <div className={`status-pill ${status.error ? 'err' : ''}`} role="status">
+          {status.text}
+        </div>
+      )}
+      {sheet && <div className="backdrop" onClick={() => setSheet(null)} />}
       {phase.kind === 'running' && (
         <ControlBar
           preset={preset}
-          onPreset={setPreset}
-          mirror={mirror}
-          onMirror={setMirror}
-          ghost={ghost}
-          onGhost={setGhost}
-          debug={debug}
-          onDebug={setDebug}
-          decay={decay}
-          onDecay={setDecay}
-          onClear={clearAll}
-          onSave={save}
-          settingsOpen={settingsOpen}
-          onSettings={setSettingsOpen}
-          semanticStatus={semStatus}
-          caption={caption}
+          sheet={sheet}
+          onSheet={setSheet}
           finalizing={finalizing}
-          onCaption={(v) => {
-            savePref('caption', v ? '1' : '0');
-            setCaption(v);
-          }}
-          artLabel={artChip(engine, artStatus)}
+          starting={starting}
           live={live}
           remaining={remaining}
           onLive={toggleLive}
-          starting={starting}
-          cloudReady={!!keys.signspeak.key || !!sharedAvail?.signspeak || engine !== 'off'}
         />
       )}
-
-      {phase.kind === 'running' && caption && <Caption {...captionText} />}
+      {sheet === 'style' && (
+        <StylePicker
+          value={preset}
+          onPick={(id) => {
+            setPreset(id);
+            setSheet(null);
+          }}
+        />
+      )}
+      {sheet === 'save' && <SaveMenu video={video} onPicture={savePicture} onVideo={saveVideo} />}
       {notice && (
         <div className="notice" role="alert" onClick={() => setNotice('')}>
           {notice}
@@ -773,8 +828,22 @@ export default function App() {
         </form>
       )}
 
-      {settingsOpen && (
+      {sheet === 'settings' && (
         <SettingsPanel
+          mirror={mirror}
+          onMirror={setMirror}
+          ghost={ghost}
+          onGhost={(v) => {
+            savePref('ghost', v ? '1' : '0');
+            setGhost(v);
+          }}
+          caption={caption}
+          onCaption={(v) => {
+            savePref('caption', v ? '1' : '0');
+            setCaption(v);
+          }}
+          onClear={clearAll}
+          openAdvanced={!canRecord}
           keys={keys}
           shared={sharedAvail}
           onSaveKey={(prov, k, remember) => {
@@ -836,24 +905,17 @@ export default function App() {
           }}
           live={live}
           onGenerate={() => generate.current()}
-          onClose={() => setSettingsOpen(false)}
         />
       )}
     </div>
   );
 }
 
-function artChip(engine: EngineId, s: ArtStatus): { text: string; cls: string } | null {
-  if (engine === 'off') return null;
-  const name = engine === 'fal' ? 'fal' : engine === 'gemini' ? 'Gemini' : 'Mock';
-  switch (s.kind) {
-    case 'error':
-      return { text: `Art: ${name} error`, cls: 'chip chip-err' };
-    case 'working':
-      return { text: `Art: ${name}…`, cls: 'chip chip-wait' };
-    case 'off':
-      return null;
-    default:
-      return { text: `Art: ${name}`, cls: 'chip chip-live' };
-  }
+/** What to tell the signer, only while something needs their attention. */
+function statusText(sem: SemanticStatus, art: ArtStatus): { text: string; error?: boolean } | null {
+  if (sem.kind === 'error') return { text: `Sign recognition stopped: ${sem.message}`, error: true };
+  if (art.kind === 'error') return { text: `The art AI has a problem: ${art.message}`, error: true };
+  if (sem.kind === 'connecting') return { text: 'Getting ready to read your signs…' };
+  if (sem.kind === 'waiting') return { text: `Waiting for a free spot${sem.position ? ` (number ${sem.position} in line)` : ''}…` };
+  return null;
 }

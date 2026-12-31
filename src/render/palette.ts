@@ -1,76 +1,158 @@
 /**
- * Art-style presets and the colour model that maps features -> paint colour.
+ * ART STYLES: everything about a style in one place (its picture is in ui/styleThumbs.ts),
+ * plus the MOOD that tints the empty paper and the prompt:
  *
- *   hand side        -> base hue family (left/right hands get related hues)
- *   signing zone     -> high = lighter/airier, low = deeper/earthier, side = accent hue
- *   brow raise/furrow-> colour TEMPERATURE (raise = warm, furrow = cool)
- *   head tilt        -> lighting CONTRAST (lightness pushed away from the paper)
- *   mouth openness   -> TEXTURE intensity (returned separately, used by brushes)
- *   energy           -> saturation
- *   semantic stream  -> slow global hue drift + valence warmth (never text)
+ *   brow raise/furrow -> colour TEMPERATURE (raise = warm, furrow = cool)
+ *   head tilt         -> lighting CONTRAST
+ *   mouth openness    -> TEXTURE intensity
  */
 
 import type { SemanticState } from '../semantic/semanticModulator';
-import type { FaceFeatures, HandFeatures } from '../tracking/types';
+import type { FaceFeatures } from '../tracking/types';
 
-export type StyleId = 'watercolor' | 'impasto' | 'ink';
+export type StyleId =
+  | 'watercolor'
+  | 'impasto'
+  | 'ink'
+  | 'toon3d'
+  | 'clay'
+  | 'lowpoly'
+  | 'papercut'
+  | 'anime'
+  | 'comic'
+  | 'pixel'
+  | 'glass'
+  | 'pencil';
 
 export interface StylePreset {
   id: StyleId;
   name: string;
-  /** Paper / canvas ground colour. */
+  /** What the art AI is asked for, with its article: "a …". */
+  prompt: string;
+  /** Closing quality words of the prompt. */
+  finish: string;
+  /** Empty-canvas colour (also the first image the art AI starts from). */
   paper: string;
-  /** Lightness of the paper (0..100), used for contrast direction. */
+  /** Lightness of the paper (0..100). */
   paperLightness: number;
   /** Strength of the paper grain texture, 0..1. */
   grain: number;
-  /** Compositing used when laying paint down. */
-  composite: GlobalCompositeOperation;
-  hues: { left: number; right: number };
-  saturation: number;
-  lightness: number;
-  /** Base brush width as a fraction of the canvas' smaller dimension. */
-  baseWidth: number;
 }
 
-export const STYLE_PRESETS: Record<StyleId, StylePreset> = {
-  watercolor: {
+const PAINTERLY = 'painterly fine art';
+
+const PRESETS: StylePreset[] = [
+  {
     id: 'watercolor',
-    name: 'Watercolor Wash',
+    name: 'Watercolor',
+    prompt: 'a loose expressive watercolor painting, soft bleeding washes, granulating pigment, textured paper',
+    finish: PAINTERLY,
     paper: '#f4efe4',
     paperLightness: 94,
     grain: 0.5,
-    composite: 'multiply',
-    hues: { left: 200, right: 335 },
-    saturation: 62,
-    lightness: 58,
-    baseWidth: 0.05,
   },
-  impasto: {
+  {
     id: 'impasto',
-    name: 'Impasto Oil',
+    name: 'Oil',
+    prompt: 'a thick impasto oil painting, bold palette-knife strokes, rich layered paint',
+    finish: PAINTERLY,
     paper: '#2a2420',
     paperLightness: 14,
     grain: 0.35,
-    composite: 'source-over',
-    hues: { left: 28, right: 48 },
-    saturation: 70,
-    lightness: 55,
-    baseWidth: 0.03,
   },
-  ink: {
+  {
     id: 'ink',
-    name: 'Ink Ribbon',
-    paper: '#0e0d17',
-    paperLightness: 6,
-    grain: 0.2,
-    composite: 'lighter',
-    hues: { left: 185, right: 290 },
-    saturation: 85,
-    lightness: 52,
-    baseWidth: 0.022,
+    name: 'Ink',
+    prompt: 'a sumi-e ink wash painting, dynamic sweeping brushwork, splattered ink, rice paper',
+    finish: PAINTERLY,
+    paper: '#f3efe6',
+    paperLightness: 94,
+    grain: 0.4,
   },
-};
+  {
+    id: 'toon3d',
+    name: '3D Cartoon',
+    prompt: 'a polished 3D animated-film render, rounded friendly shapes, detailed materials, soft global illumination, real depth',
+    finish: 'high-quality 3D render, cinematic lighting',
+    paper: '#dce8f4',
+    paperLightness: 92,
+    grain: 0,
+  },
+  {
+    id: 'clay',
+    name: 'Clay',
+    prompt: 'a handmade claymation scene, soft modelling-clay figures with visible fingerprints, miniature stop-motion set',
+    finish: 'tactile clay texture, warm studio lighting',
+    paper: '#efdcc8',
+    paperLightness: 88,
+    grain: 0.2,
+  },
+  {
+    id: 'lowpoly',
+    name: 'Low-Poly',
+    prompt: 'a low-poly 3D render, faceted triangular geometry, flat-shaded clean colours',
+    finish: 'crisp geometric 3D render, soft lighting',
+    paper: '#d7e6ea',
+    paperLightness: 90,
+    grain: 0,
+  },
+  {
+    id: 'papercut',
+    name: 'Paper Cut-Out',
+    prompt: 'a layered paper cut-out diorama, crisp cut edges, coloured card stock, soft shadows between the layers',
+    finish: 'handcrafted paper art, gentle side lighting',
+    paper: '#f3ead9',
+    paperLightness: 92,
+    grain: 0.4,
+  },
+  {
+    id: 'anime',
+    name: 'Anime',
+    prompt: 'an anime film illustration, clean line art, cel shading, luminous sky, vivid colour',
+    finish: 'detailed hand-drawn animation background',
+    paper: '#d9ecfb',
+    paperLightness: 92,
+    grain: 0,
+  },
+  {
+    id: 'comic',
+    name: 'Comic Book',
+    prompt: 'a comic book illustration, bold ink outlines, halftone dots, flat vivid colours, dramatic angle',
+    finish: 'single full-page panel, no speech bubbles',
+    paper: '#fff6dc',
+    paperLightness: 95,
+    grain: 0.2,
+  },
+  {
+    id: 'pixel',
+    name: 'Pixel Art',
+    prompt: 'a 16-bit pixel art scene, crisp square pixels, limited colour palette',
+    finish: 'retro video game look',
+    paper: '#1d2140',
+    paperLightness: 18,
+    grain: 0,
+  },
+  {
+    id: 'glass',
+    name: 'Stained Glass',
+    prompt: 'a stained glass window, jewel-coloured glass pieces, thick black lead lines, light glowing through',
+    finish: 'ornate cathedral craftsmanship',
+    paper: '#14131f',
+    paperLightness: 8,
+    grain: 0.1,
+  },
+  {
+    id: 'pencil',
+    name: 'Pencil Sketch',
+    prompt: 'a detailed graphite pencil sketch, fine cross-hatching, soft shading, white drawing paper',
+    finish: 'hand-drawn monochrome sketch',
+    paper: '#f7f5f0',
+    paperLightness: 96,
+    grain: 0.5,
+  },
+];
+
+export const STYLE_PRESETS = Object.fromEntries(PRESETS.map((s) => [s.id, s])) as Record<StyleId, StylePreset>;
 
 export interface HSL {
   h: number;
@@ -87,10 +169,6 @@ export function mixHue(a: number, b: number, t: number): number {
   return a + d * t;
 }
 
-const WARM_HUE = 28;
-const COOL_HUE = 215;
-
-/** The global "mood" shared by all strokes this frame. */
 export interface Mood {
   /** −1 cool … +1 warm. */
   temperature: number;
@@ -105,47 +183,4 @@ export function computeMood(face: FaceFeatures, sem: SemanticState): Mood {
   const contrast = Math.min(1, Math.abs(face.headTilt) / 0.35);
   const texture = Math.min(1, face.mouthOpen * 1.4 + sem.arousal * 0.3);
   return { temperature, contrast, texture };
-}
-
-export function strokeColor(
-  hand: HandFeatures,
-  preset: StylePreset,
-  mood: Mood,
-  sem: SemanticState,
-  energy: number,
-): HSL {
-  let h = preset.hues[hand.side];
-  let s = preset.saturation;
-  let l = preset.lightness;
-
-  // Signing zone.
-  switch (hand.zone) {
-    case 'high':
-      l += 12;
-      h = mixHue(h, 50, 0.2);
-      break;
-    case 'low':
-      l -= 12;
-      s -= 10;
-      h = mixHue(h, 15, 0.2);
-      break;
-    case 'side-left':
-    case 'side-right':
-      h += 40;
-      break;
-  }
-
-  // Semantic drift (only when the cloud layer is active).
-  if (sem.active) h = mixHue(h, sem.hueShift, 0.35 * sem.wash);
-
-  // Temperature from brows (+ semantic valence).
-  h = mixHue(h, mood.temperature >= 0 ? WARM_HUE : COOL_HUE, Math.abs(mood.temperature) * 0.5);
-
-  // Contrast pushes lightness away from the paper.
-  const away = preset.paperLightness > 50 ? -1 : 1;
-  l += away * mood.contrast * 15;
-
-  s += energy * 20;
-
-  return { h, s, l };
 }

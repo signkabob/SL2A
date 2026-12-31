@@ -16,6 +16,16 @@ export interface SettingsPanelProps {
   shared: SharedAvailability | null;
   onSaveKey: (p: Provider, key: string, remember: boolean) => void;
   onForgetKey: (p: Provider) => void;
+  // General
+  mirror: boolean;
+  onMirror: (v: boolean) => void;
+  ghost: boolean;
+  onGhost: (v: boolean) => void;
+  caption: boolean;
+  onCaption: (v: boolean) => void;
+  onClear: () => void;
+  /** Show the Advanced section open (nothing works until a key is added). */
+  openAdvanced: boolean;
   // Sign-Speak
   model: string;
   onModel: (m: string) => void;
@@ -41,10 +51,9 @@ export interface SettingsPanelProps {
   onMaxPerMin: (v: number) => void;
   enhance: boolean;
   onEnhance: (v: boolean) => void;
-  /** A video session is running (cloud services are on). */
+  /** A recording is running (cloud services are on). */
   live: boolean;
   onGenerate: () => void;
-  onClose: () => void;
 }
 
 const SOURCE_TEXT: Record<KeySource, string> = {
@@ -134,20 +143,47 @@ function artText(s: ArtStatus): string {
   }
 }
 
-/** "Bring your own keys" panel: Sign-Speak recognition + art AI providers. */
+function Toggle({ label, hint, on, onChange }: { label: string; hint: string; on: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <button type="button" className={`toggle ${on ? 'on' : ''}`} role="switch" aria-checked={on} title={hint} onClick={() => onChange(!on)}>
+      <span>{label}</span>
+      <span className="knob" aria-hidden="true" />
+    </button>
+  );
+}
+
+/** Settings: context and view options first; keys and engine tuning under Advanced. */
 export function SettingsPanel(p: SettingsPanelProps) {
   const ss = p.keys.signspeak;
   const kind = ss.key ? signSpeakKeyKind(ss.key) : null;
   const needsKey = p.engine === 'fal' || p.engine === 'gemini';
 
   return (
-    <aside className="settings wide" aria-label="AI settings">
-      <header>
-        <h2>AI &amp; keys</h2>
-        <button className="close" onClick={p.onClose} aria-label="Close settings">×</button>
-      </header>
+    <aside className="sheet settings" id="sheet-settings" aria-label="Settings">
+      <label className="field context">
+        <span>Context: what will you sign about? (optional)</span>
+        <textarea
+          rows={2}
+          maxLength={300}
+          value={p.context}
+          onChange={(e) => p.onContext(e.target.value)}
+          placeholder="e.g. My grandmother's farm in Iowa; names: Rosa, Max"
+        />
+      </label>
+      <p className="muted small">Like briefing an interpreter: a topic, place or names help the art AI understand your signs.</p>
+
+      <div className="toggles">
+        <Toggle label="Captions" hint="Show each sentence when the art changes to it" on={p.caption} onChange={p.onCaption} />
+        <Toggle label="Ghost" hint="A faint view of you over the art, so you can see yourself signing (never saved)" on={p.ghost} onChange={p.onGhost} />
+        <Toggle label="Mirror" hint="Show yourself as in a mirror" on={p.mirror} onChange={p.onMirror} />
+        <Toggle label="Instant drawing" hint="Draw from your words while you are still signing, before the sentence settles" on={p.instant} onChange={p.onInstant} />
+      </div>
+      <button type="button" className="wide-btn" onClick={p.onClear}>Clear the canvas</button>
+
+      <details className="advanced" open={p.openAdvanced}>
+      <summary>Advanced</summary>
       <p className="muted">
-        Nothing is sent or charged until you press <strong>● Start video</strong>. Each session stops by itself
+        Nothing is sent or charged until you press <strong>● Start video</strong>. Each recording stops by itself
         after {SESSION.maxSeconds} seconds.
       </p>
       {p.shared && (p.shared.signspeak || p.shared.fal || p.shared.gemini) && (
@@ -160,27 +196,11 @@ export function SettingsPanel(p: SettingsPanelProps) {
       )}
       <p className="warn">
         Keys stay in your browser and are sent only to that provider's API. Only Sign-Speak receives
-        camera video (no audio). The art AI receives small snapshots of the <em>painting</em>, never the camera.
-      </p>
-
-      <label className="field context">
-        <span>Context (optional)</span>
-        <textarea
-          rows={2}
-          maxLength={300}
-          value={p.context}
-          onChange={(e) => p.onContext(e.target.value)}
-          placeholder="e.g. A story about my grandmother's farm in Iowa; names: Rosa, Max"
-        />
-      </label>
-      <p className="muted small">
-        Like briefing an interpreter: the topic, setting or names you'll sign about. It helps interpret what was
-        recognised (Gemini can read a mis-recognised sign as the word that fits) and sets the scene of the painting. It is
-        sent with the prompts to the art AI; Sign-Speak's live recognition doesn't take context.
+        camera video (no audio). The art AI receives small snapshots of the <em>painting</em> and your words, never the camera.
       </p>
 
       <details open>
-        <summary>1 · Sign recognition: Sign-Speak</summary>
+        <summary>Sign recognition: Sign-Speak</summary>
         <p className="muted">
           Recognises your signing with Sign-Speak's pretrained model (no training needed). Create a{' '}
           <strong>publishable key</strong> (starts with <code>s8k_pk_</code>) in the{' '}
@@ -206,22 +226,17 @@ export function SettingsPanel(p: SettingsPanelProps) {
             <option value="patient">Careful: waits longer, corrects more</option>
           </select>
         </label>
-        <label className="check" title="Redraw from the words while you are still signing, before the sentence settles">
-          <input type="checkbox" checked={p.instant} onChange={(e) => p.onInstant(e.target.checked)} />
-          Instant drawing (fal realtime): draw from words as they're recognised
-        </label>
         <p className="muted small">
-          With instant drawing, the picture starts changing from the first words, about a second after you sign them,
-          and is corrected when the sentence settles. Without it, the picture changes as soon as a sentence starts settling. Words lock in as you sign. <strong>glance</strong> is fastest (about 3 s per word) but a little less accurate;{' '}
+          Words lock in as you sign. <strong>glance</strong> is fastest (about 3 s per word) but a little less accurate;{' '}
           <strong>view</strong> (about 5 s) and <strong>gaze</strong> (about 6 s) are as accurate as waiting for the whole
-          sentence. Turn on <strong>CC</strong> to see what was recognised.
+          sentence.
         </p>
         <label className="check" title="Sign Activity Detection starts and stops recognition automatically (preview feature)">
           <input type="checkbox" checked={p.handsFree} onChange={(e) => p.onHandsFree(e.target.checked)} />
           Hands-free (preview)
         </label>
         <p className="muted small">
-          Off (recommended): everything you sign during a session is recognised. On: Sign-Speak's activity
+          Off (recommended): everything you sign during a recording is recognised. On: Sign-Speak's activity
           detector starts recognition only when it sees you signing toward the camera; if it misses you, nothing is
           recognised.
         </p>
@@ -241,7 +256,7 @@ export function SettingsPanel(p: SettingsPanelProps) {
       </details>
 
       <details open>
-        <summary>2 · Art AI</summary>
+        <summary>Art AI</summary>
         <label className="field">
           <span>Engine</span>
           <select value={p.engine} onChange={(e) => p.onEngine(e.target.value as EngineId)}>
@@ -253,9 +268,9 @@ export function SettingsPanel(p: SettingsPanelProps) {
         {p.engine === 'fal' && (
           <>
             <p className="muted">
-              Re-paints your canvas several times a second, steered by what you sign. Key from{' '}
+              Repaints as you sign. Key from{' '}
               <a href="https://fal.ai/dashboard/keys" target="_blank" rel="noreferrer">fal.ai/dashboard/keys</a>. Set a
-              spending limit on it: every frame is a paid request.
+              spending limit on it: every picture is a paid request.
             </p>
             <KeyForm provider="fal" info={p.keys.fal} placeholder="fal key (id:secret)" onSave={p.onSaveKey} onForget={p.onForgetKey} />
           </>
@@ -285,13 +300,14 @@ export function SettingsPanel(p: SettingsPanelProps) {
         <div className="row">
           <button
             onClick={p.onGenerate}
-            disabled={!p.live || p.engine === 'off' || (needsKey && !p.keys[p.engine as Provider].key)}
-            title={p.live ? undefined : 'Start a video session first'}
+            disabled={!p.live || p.engine === 'off' || (needsKey && !p.keys[p.engine as Provider].key && !p.shared?.[p.engine as Provider])}
+            title={p.live ? undefined : 'Start a recording first'}
           >
             Generate now
           </button>
         </div>
         <p className="status">Status: <strong>{artText(p.artStatus)}</strong></p>
+      </details>
       </details>
     </aside>
   );

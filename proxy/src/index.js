@@ -234,7 +234,7 @@ export class Limiter extends DurableObject {
     const today = new Date(now).toISOString().slice(0, 10);
     const day = (await this.storage.get('day')) || { date: today, count: 0 };
     if (day.date !== today) Object.assign(day, { date: today, count: 0 });
-    if (day.count >= perDay) return { ok: false, error: 'the shared access is used up for today; try again tomorrow or add your own keys under AI & keys' };
+    if (day.count >= perDay) return { ok: false, error: 'the shared access is used up for today; try again tomorrow or add your own keys under Settings, Advanced' };
 
     const ips = (await this.storage.get('ips')) || {};
     for (const k of Object.keys(ips)) {
@@ -244,7 +244,7 @@ export class Limiter extends DurableObject {
     const mine = ips[ipKey] || [];
     if (mine.length >= perHour) {
       const retryAfter = Math.ceil((mine[0] + 3600_000 - now) / 1000);
-      return { ok: false, error: `limit of ${perHour} shared recordings per hour reached; try again in ${Math.ceil(retryAfter / 60)} min or add your own keys`, retryAfter };
+      return { ok: false, error: `limit of ${perHour} shared recordings per hour reached; try again in ${Math.ceil(retryAfter / 60)} min or add your own keys under Settings, Advanced`, retryAfter };
     }
     mine.push(now);
     ips[ipKey] = mine;

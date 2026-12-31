@@ -74,10 +74,11 @@ export function composeInstruction(
   lines.push(
     '',
     'Match each placement to the thing being signed at that moment (repeated placements of one sign mean several ' +
-      'of that thing, e.g. two towers in two places). Then describe ONE painting of the scene for an image model: ' +
+      'of that thing, e.g. two towers in two places). Then describe ONE picture of the scene for an image model: ' +
       'name the concrete subjects, say where each one is in the picture (left/right, foreground/background, high/low), ' +
       'and let the expression and movement set the mood, light and colour. Ignore placements that clearly do not ' +
-      'locate anything. At most 70 words, one paragraph, imagery only: no quotes, no lettering, no explanations.',
+      'locate anything. Do not name an art style or medium: that is chosen separately. ' +
+      'At most 70 words, one paragraph, imagery only: no quotes, no lettering, no explanations.',
   );
   return lines.join('\n');
 }

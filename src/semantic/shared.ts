@@ -7,7 +7,7 @@
  *                       VITE_TURNSTILE_SITE_KEY    Cloudflare Turnstile site key (public)
  *   per recording       POST /session -> ticket    after an invisible bot check
  *
- * A visitor's own key (AI & keys) always takes priority over shared access.
+ * A visitor's own key (Settings, Advanced) always takes priority over shared access.
  */
 
 import type { Provider } from './apiKey';

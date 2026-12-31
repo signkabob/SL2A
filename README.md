@@ -1,13 +1,13 @@
 # SL2A: Sign Language to Art
 
-SL2A turns live **American Sign Language** from your webcam into an expressive **painting**, in the browser. What you sign becomes the subject; your facial expression and the energy of your signing shape its mood and form.
+SL2A turns live **American Sign Language** from your webcam into **art**, in the browser: paintings, 3D scenes, comics, pixel art and more. What you sign becomes the subject; your facial expression and the energy of your signing shape its mood and form.
 
-With two optional keys it goes further, and needs **no training**:
+It needs **no training**:
 
 1. **Sign-Speak** (pretrained sign recognition) reads what you sign.
-2. An **art AI** (**fal.ai** realtime or **Google Gemini**) turns that phrase, plus your strokes and your facial mood, into a painting behind your live brushwork. Sign "fire on the mountain" and that is what gets painted.
+2. An **art AI** (**fal.ai** realtime or **Google Gemini**) turns that phrase, plus your facial mood and movement, into art. Sign "fire on the mountain" and that is what gets painted.
 
-Recognised words are used as the art prompt. With the **CC** caption toggle (on by default) they also appear on screen, one sentence at a time, each one when the art changes to its scene.
+Recognised words are used as the art prompt. With **Captions** (on by default) they also appear on screen, one sentence at a time, each one when the art changes to its scene.
 
 Live site (once deployed): `https://<your-user>.github.io/SL2A/`
 
@@ -16,15 +16,14 @@ Live site (once deployed): `https://<your-user>.github.io/SL2A/`
 ## Architecture: a dual-stream pipeline
 
 ```
-                ┌──────────────────── LOCAL (every frame, ~30–60 FPS) ─────────────────────┐
- webcam ──┬───► LandmarkTracker ──► FeatureExtractor ──────────────────► Painter ──► paint layer
-          │     (MediaPipe hands,    (One-Euro, torso-relative space,      ▲            │ snapshot
-          │      pose, face)          speed, tension, facial markers)      │ mood       ▼ (never the camera)
-          │                                                                │      promptBuilder
-          └───► SignSpeakClient ──► PhraseBuffer ──┬──► SemanticModulator ─┘            │
-                (/v1 WebRTC, IRIS)  (rolling phrase,├──► CC caption (optional)          ▼
-                                     locked words)  └──► phrase ──────────────► art engine: fal.ai realtime
-                └───────────── CLOUD (async, optional, your own keys) ─────┘     or Gemini ─► AiLayer (crossfade)
+ webcam ──┬──► SignSpeakClient ──► PhraseBuffer ─────────────┐
+          │    (cloud: /v1 WebRTC)  (one entry per sentence) │
+          │                                                  ▼
+          └──► LandmarkTracker ──► mood, movement, ──► promptBuilder ──► art engine ──► AiLayer ──► screen
+               (local: MediaPipe)  sign placement      (+ style, context)  (fal / Gemini)   │        PNG
+                                                             ▲                              │        ArtRecorder (video)
+                                                             └──── snapshot of the picture ─┘
+                                                                   (never the camera)
 ```
 
 Each layer is a separate, readable TypeScript module:
@@ -37,17 +36,18 @@ Each layer is a separate, readable TypeScript module:
 | | `src/tracking/signingSpace.ts` | Torso-relative coordinates and zones (math below) |
 | | `src/tracking/features.ts` | Velocity, acceleration, tension, symmetry, facial markers |
 | Semantic | `src/semantic/signSpeakClient.ts` | Sign-Speak `/v1` real-time client (client secret → WebRTC → transcript events) |
-| | `src/semantic/phraseBuffer.ts` | Transcript segments → rolling phrase + "locked" events |
+| | `src/semantic/phraseBuffer.ts` | The recording's transcript, one entry per sentence (corrections replace, never append) |
 | | `src/semantic/semanticModulator.ts` | Recognised meaning → mood numbers |
 | | `src/semantic/apiKey.ts` | Per-provider bring-your-own-key storage |
 | Art AI | `src/artai/promptBuilder.ts` | Phrase + style + mood → prompt (always "no text") |
 | | `src/artai/falEngine.ts` | fal.ai realtime image-to-image of the painting (queue fallback) |
 | | `src/artai/geminiEngine.ts` | Gemini image per phrase; optional Gemini text prompt enhancer |
-| | `src/artai/aiLayer.ts` | Canvas between paper and paint; crossfades generated images |
+| | `src/artai/aiLayer.ts` | Canvas over the paper; crossfades generated images |
 | | `src/artai/mockEngine.ts` | Local stand-in for testing (`?mockart=1`) |
-| Render | `src/render/painter.ts` | Canvas layers, fade, particles, motifs |
-| | `src/render/brushes.ts` | Watercolor Wash, Impasto Oil, Ink Ribbon brushes |
-| | `src/render/palette.ts` | Style presets and the feature → colour model |
+| Render | `src/render/painter.ts` | The paper, and flattening paper + art for pictures, videos and snapshots |
+| | `src/render/artRecorder.ts` | Films the art for *Save video* |
+| | `src/render/palette.ts` | The art styles: name, prompt, paper |
+| | `src/assets/styles/`, `src/ui/styleThumbs.ts` | The picture of each style |
 | | `src/render/debugOverlay.ts` | Skeletons, zone boxes and raw values for tuning |
 | UI | `src/App.tsx`, `src/ui/*` | Webcam, frame loop, controls, settings panel, caption |
 
@@ -87,7 +87,7 @@ In the scene, the signer's left is the painting's left, close to the body is the
 - **With a Gemini key and *Enhance prompts with Gemini text*:** Gemini receives the transcript with times, the placements, and the facial mood and hand movement, and writes one scene description with the layout. That becomes the final prompt.
 - **Without:** the layout is added in plain words, e.g. *layout, as placed by the signer: "I see two towers.": left foreground; right background, high up*.
 
-With **Debug** on, the overlay shows the placements of the last recording (`placed`) and the final prompt. Image models don't follow layouts perfectly: two or three placed things usually work, many less reliably. With **Debug** on, the overlay shows the session averages and the final prompt. During the recording itself, the live prompt uses your current expression (warm/cool palette, contrast, texture).
+With `?debug` in the address, the overlay shows the placements of the last recording (`placed`) and the final prompt. Image models don't follow layouts perfectly: two or three placed things usually work, many less reliably. With `?debug` in the address, the overlay shows the session averages and the final prompt. During the recording itself, the live prompt uses your current expression (warm/cool palette, contrast, texture).
 
 ---
 
@@ -140,10 +140,6 @@ tension  = 0.8 · mean(curl_f) + 0.2 · curl_th
 
 The right hand is mirrored across `x = 0` and compared with the left: `posSym = exp(−|L − mirror(R)| / 0.6)`. While both hands move, this is blended with the direction agreement `(1 + cos∠(vL, mirror(vR))) / 2`, weighted by how similar their speeds are.
 
-### Paint fade
-
-Strokes should fall to 1% opacity after `D` seconds, so each frame erases the fraction `a = 1 − 0.01^(dt/D)`. Very small erases disappear in 8-bit alpha rounding. To avoid that, the erase is accumulated and applied once it reaches about 2%, and faint residue is swept away periodically.
-
 ---
 
 ## Run locally
@@ -182,25 +178,37 @@ npm run preview    # serve dist/ at http://localhost:4173/SL2A/
 
 ### Controls
 
+One row at the bottom: **Style**, **Start**, **Save**, **Settings**. Each opens a pop-up above the bar (on a phone, never more than the lower half of the screen) that closes when you press Start, tap outside it or press `Esc`.
+
 | Control | Action |
 |---|---|
-| **● Start video** | Starts a recording of **at most 60 seconds** (press **■ Stop** to end early). Sign-Speak recognition, the art AI and MediaPipe tracking run only during a recording. When it ends, the app waits for the last words and paints **one final image** from the whole transcript plus your facial mood and hand movement (*Painting final…*). Between recordings nothing is sent or charged, and the picture is held for **Save PNG** |
-| **Clear** (or `C`) | Wipe the painting |
-| **Save PNG** | Download the painting (paper + AI layer + paint, no UI) |
-| **Style** | Watercolor Wash · Impasto Oil · Ink Ribbon |
-| **Fade** | How long strokes persist: 3 s up to 180 s, or ∞ for never |
-| **Mirror** | Selfie view: your right hand paints on the right |
-| **Ghost** | Show a faint webcam image behind the paint |
-| **Debug** (or `D`) | Skeletons, torso axes, signing-zone boxes, palm-to-canvas crosshairs and live feature values |
-| **CC** | Caption of what Sign-Speak recognised (on by default; remembered). One sentence at a time, shown when the art changes to that sentence's scene, not on every realtime frame: each art request carries the sentence's id, and the caption appears with the first image made for it. Without an art engine, each sentence shows as soon as it is recognised. After a recording, the final painting replays the recording's sentences one by one |
-| **AI & keys** | Sign-Speak, fal.ai and Gemini keys; art engine, AI-layer opacity, cost cap, *Generate now* |
-| **Debug → Inject** | With Debug on, type a phrase to feed it through the pipeline as if it were signed |
+| **Style** | A grid of pictures, one per art style (see below) |
+| **● Start video** | Starts a recording of **at most 60 seconds** (press **■ Stop** to end early). Sign-Speak recognition, the art AI and MediaPipe tracking run only during a recording. When it ends, the app waits for the last words and makes **one final painting** from the whole transcript plus your facial mood and hand movement (*Painting final…*). Between recordings nothing is sent or charged |
+| **Save → Save picture** | The art as it is now, as a PNG |
+| **Save → Save video** | The last recording's art, changing as you signed, with captions (if on) and ending on the final painting. MP4 where the browser can record it, otherwise WebM; no sound. It starts at the first picture and leaves out the wait for the final painting. It is made and kept on your device until you save it, and the next recording replaces it |
+| **Settings → Context** | What you will sign about (see *Context* below) |
+| **Settings → Captions** | On by default. One sentence at a time, shown when the art changes to that sentence's scene. After a recording only the last sentence stays |
+| **Settings → Ghost** | On by default. A faint view of you over the art, so you can see yourself signing. Never in saved pictures or videos |
+| **Settings → Mirror** | Show yourself as in a mirror |
+| **Settings → Instant drawing** | On by default (see below) |
+| **Settings → Clear the canvas** (or `C`) | Wipe the picture. What you signed so far in this recording still counts |
+| **Settings → Advanced** | Your own Sign-Speak, fal.ai and Gemini keys; recognition model and timing; art engine, opacity, cost cap, *Generate now* |
+
+On phones and tablets, saving opens the share sheet, where *Save Image* / *Save Video* puts it in your photos.
+
+**Troubleshooting:** open the page with `?debug` for an overlay with skeletons, signing-zone boxes, live values, what Sign-Speak heard and the prompts sent, plus a box to type a phrase as if it were signed. `D` toggles it.
+
+### Art styles
+
+Watercolor, Oil, Ink, 3D Cartoon, Clay, Low-Poly, Paper Cut-Out, Anime, Comic Book, Pixel Art, Stained Glass and Pencil Sketch. The 3D styles are flat pictures that look 3D, not models you can rotate.
+
+To add one: add its entry to `src/render/palette.ts` (name, prompt, paper colour), put its picture in `src/assets/styles/`, and list it in `src/ui/styleThumbs.ts`. The pictures are drawings of one scene in each style; replace a file to use a real painting instead.
 
 ---
 
 ## Keys (all optional)
 
-If the site has **shared access** set up (see *Shared access* below), visitors can sign and get paintings with no keys at all. Otherwise, or to use their own accounts, they open **AI & keys** to add any of these; a visitor's own key always takes priority over shared access. Each key is kept in `sessionStorage` (cleared when the tab closes), or in `localStorage` if you tick *Remember on this device*, and is sent **only to that provider's API**.
+If the site has **shared access** set up (see *Shared access* below), visitors can sign and get paintings with no keys at all. Otherwise, or to use their own accounts, they open **Settings → Advanced** to add any of these; a visitor's own key always takes priority over shared access. Each key is kept in `sessionStorage` (cleared when the tab closes), or in `localStorage` if you tick *Remember on this device*, and is sent **only to that provider's API**.
 
 ### 1. Sign-Speak: sign recognition
 
@@ -210,8 +218,8 @@ If the site has **shared access** set up (see *Shared access* below), visitors c
   1. `POST /v1/realtime/client_secrets` with your publishable key mints a one-session client secret.
   2. A WebRTC call is opened with `POST /v1/realtime/calls`, sending a 640×480 copy of the camera video (no audio).
   3. Transcript events arrive on the `sign-speak-events` data channel; final segments become the locked phrase.
-- The chip in the toolbar shows `connecting`, `queued`, `live` or the exact error (e.g. `HTTP 401 invalid_api_key`, `insufficient_credits`).
-- **Sign-Speak events** (under the status in AI & keys, and in the Debug overlay) lists what the server sends back: `activity: signing/idle` from Sign Activity Detection, each transcript `delta`/`done` with its text, `usage`, and any error, including non-fatal ones. If you sign and see no `activity: signing`, Sign Activity Detection isn't seeing you sign toward the camera: untick *Hands-free*.
+- A message at the top of the screen says when it is connecting or waiting in line, or gives the exact error (e.g. `HTTP 401 invalid_api_key`, `insufficient_credits`).
+- **Sign-Speak events** (in Settings → Advanced, and in the `?debug` overlay) lists what the server sends back: `activity: signing/idle` from Sign Activity Detection, each transcript `delta`/`done` with its text, `usage`, and any error, including non-fatal ones. If you sign and see no `activity: signing`, Sign Activity Detection isn't seeing you sign toward the camera: untick *Hands-free*.
 
 ### 2. Art AI: fal.ai or Gemini
 
@@ -220,15 +228,15 @@ If the site has **shared access** set up (see *Shared access* below), visitors c
 | **fal.ai realtime** | Repaints the picture over a WebSocket with [FLUX.2 [klein] realtime](https://fal.ai/models/fal-ai/flux-2/klein/realtime) (`fal-ai/flux-2/klein/realtime`, configurable in `ART` in `src/config.ts`). It changes the scene **each time a sentence settles**, with one follow-up frame to sharpen it. If realtime is unavailable it falls back to one image per phrase with `fal-ai/flux/dev/image-to-image`. | [fal.ai/dashboard/keys](https://fal.ai/dashboard/keys) |
 | **Gemini** | One new painting per locked phrase (a few seconds each) with `gemini-3.1-flash-image`, falling back to `gemini-2.5-flash-image`. | [Google AI Studio](https://aistudio.google.com/apikey) |
 
-**How the picture follows your signing (fal realtime):** the scene changes as soon as Sign-Speak marks a sentence as *settling*, a moment before it fully locks, and again only if its final words differ. The prompt **adds up over the recording**: every sentence so far ("I see two towers. A bird flies over them."), plus what MediaPipe has seen so far (facial mood, hand movement, where things were placed) and your current expression. The previous image is fed back in, so the scene evolves rather than restarting. Frames are sent only on these scene changes (two per sentence), not continuously, so a new sentence is never held back by the per-minute cap. With *Enhance prompts with Gemini text*, the plain-sentence frame goes out first and Gemini's richer scene (words, placements and mood composed into one description) follows as a refinement a second or two later, instead of the picture waiting for it. When the recording stops, one final painting is made from the whole transcript (see *How MediaPipe shapes the final painting*). Gemini as the image engine makes one image per sentence. With **Debug** on, the overlay shows what Sign-Speak heard and the last prompt sent. Prompts always end with "no text, no letters", so words are not painted into the image.
+**How the picture follows your signing (fal realtime):** the scene changes as soon as Sign-Speak marks a sentence as *settling*, a moment before it fully locks, and again only if its final words differ. The prompt **adds up over the recording**: every sentence so far ("I see two towers. A bird flies over them."), plus what MediaPipe has seen so far (facial mood, hand movement, where things were placed) and your current expression. The previous image is fed back in, so the scene evolves rather than restarting. Frames are sent only on these scene changes (two per sentence), not continuously, so a new sentence is never held back by the per-minute cap. With *Enhance prompts with Gemini text*, the plain-sentence frame goes out first and Gemini's richer scene (words, placements and mood composed into one description) follows as a refinement a second or two later, instead of the picture waiting for it. When the recording stops, one final painting is made from the whole transcript (see *How MediaPipe shapes the final painting*). Gemini as the image engine makes one image per sentence. With `?debug` in the address, the overlay shows what Sign-Speak heard and the last prompt sent. Prompts always end with "no text, no letters", so words are not painted into the image.
 
-**Instant drawing** (on by default, *AI & keys*): the picture also redraws from the words **while you are still signing them** (Sign-Speak's live, not-yet-settled words), about a second after they appear, with one quick frame each time (at most every 1.2 s, and never using up the requests reserved for whole sentences). When the sentence settles, the scene is corrected and sharpened. The caption shows the in-progress words with "…".
+**Instant drawing** (on by default, *Settings*): the picture also redraws from the words **while you are still signing them** (Sign-Speak's live, not-yet-settled words), about a second after they appear, with one quick frame each time (at most every 1.2 s, and never using up the requests reserved for whole sentences). When the sentence settles, the scene is corrected and sharpened. The caption shows the in-progress words with "…".
 
-**Context** (optional, top of *AI & keys*): like briefing an interpreter, type the topic, setting or names you'll sign about, e.g. *a story about my grandmother's farm in Iowa; names: Rosa, Max*. It is added to every prompt as the setting, and Gemini (scene composer and final painting) uses it to interpret what was recognised: where a recognised word makes little sense in that context, it reads it as the likely intended sign. Sign-Speak's live recognition has no context input (its `hint` field exists only for uploaded videos and speech), so context improves interpretation and the scene, not the raw recognition. It is sent to the art AI with the prompts and remembered on this device.
+**Context** (optional, top of *Settings*): like briefing an interpreter, type the topic, setting or names you'll sign about, e.g. *a story about my grandmother's farm in Iowa; names: Rosa, Max*. It is added to every prompt as the setting, and Gemini (scene composer and final painting) uses it to interpret what was recognised: where a recognised word makes little sense in that context, it reads it as the likely intended sign. Sign-Speak's live recognition has no context input (its `hint` field exists only for uploaded videos and speech), so context improves interpretation and the scene, not the raw recognition. It is sent to the art AI with the prompts and remembered on this device.
 
-**Faster words:** Sign-Speak locks a word about 3 s after it is signed with `glance` (5–6 s with `view`/`gaze`). **AI & keys → Word timing → Fast** makes words lock sooner (Sign-Speak's `eager` setting), at some cost in accuracy.
+**Faster words:** Sign-Speak locks a word about 3 s after it is signed with `glance` (5–6 s with `view`/`gaze`). **Settings → Advanced → Word timing → Fast** makes words lock sooner (Sign-Speak's `eager` setting), at some cost in accuracy.
 
-**Costs:** Sign-Speak and both art AIs are paid. They run only during a **video session** (toolbar **● Start video**), which stops automatically after 60 seconds (`SESSION.maxSeconds` in `src/config.ts`). Within a session, the *Max requests / min* slider caps art requests (default 30). Set a spending limit on your fal key, and restrict your Gemini key to the Generative Language API and to your site's address in Google Cloud.
+**Costs:** Sign-Speak and both art AIs are paid. They run only during a **video session** (**● Start video**), which stops automatically after 60 seconds (`SESSION.maxSeconds` in `src/config.ts`). Within a session, the *Max requests / min* slider caps art requests (default 30). Set a spending limit on your fal key, and restrict your Gemini key to the Generative Language API and to your site's address in Google Cloud.
 
 > fal and Google recommend a server-side proxy for production keys. A key you paste is used straight from your browser, as you chose by pasting it: use keys with low limits. The site's own keys are only ever used through the proxy (see *Shared access*).
 
@@ -294,7 +302,7 @@ Never paste keys into code, issues or chats. They go only into GitHub's and Clou
    - *Secrets* tab: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `SIGN_SPEAK_SECRET_KEY`, `FAL_KEY`, `GEMINI_API_KEY`, and optionally `TURNSTILE_SECRET` and `IP_SALT` (any long random string). Leave out a provider's key to not share it.
 5. **Deploy the proxy:** **Actions → Deploy shared-access proxy → Run workflow**. The *Deploy the Worker* step prints its URL, `https://sl2a-proxy.<your-subdomain>.workers.dev`.
 6. **Point the site at it:** *Variables* tab: `SL2A_PROXY_URL` = that URL, and `TURNSTILE_SITE_KEY` = the Turnstile site key. Then **Actions → Deploy to GitHub Pages → Run workflow**.
-7. **Check:** open the site → **AI & keys** shows *Free shared access is on for …*. Press **● Start video** with no keys of your own.
+7. **Check:** open the site → **Settings → Advanced** shows *Free shared access is on for …*. Press **● Start video** with no keys of your own.
 
 To change limits, edit `proxy/wrangler.toml` and push (the proxy redeploys on changes under `proxy/`). To stop sharing at once, delete the Worker in Cloudflare or remove `SL2A_PROXY_URL` and redeploy the site; to rotate a key, update its GitHub secret and re-run the proxy workflow.
 
@@ -330,7 +338,7 @@ You can also re-run the deploy by hand from **Actions → Deploy to GitHub Pages
 
 - React 19 + TypeScript + Vite 7
 - [`@mediapipe/tasks-vision`](https://www.npmjs.com/package/@mediapipe/tasks-vision) **1.4.0**, pinned exactly: HandLandmarker (2 hands × 21 points), PoseLandmarker (lite), and FaceLandmarker with blendshapes. It tries the GPU delegate first and falls back to CPU.
-- Plain HTML5 Canvas 2D, with no rendering library, so every brush is readable code.
+- Plain HTML5 Canvas 2D, with no rendering library; `MediaRecorder` for videos.
 - [`@fal-ai/client`](https://www.npmjs.com/package/@fal-ai/client) 1.11.0 and [`@google/genai`](https://www.npmjs.com/package/@google/genai) 3.11.1, loaded on demand only when that engine is selected.
 
 ## Privacy

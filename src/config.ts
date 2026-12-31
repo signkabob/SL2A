@@ -63,10 +63,6 @@ export const KINEMATICS = {
 };
 
 export const PAINT = {
-  /** Default fade window: strokes fade to ~1% after this many seconds. */
-  defaultDecaySeconds: 45,
-  maxDecaySeconds: 180, // slider max; the slider's top step means "never fade"
-  maxParticles: 700,
   maxDevicePixelRatio: 2,
 };
 
@@ -135,6 +131,8 @@ export const ART = {
   defaultMaxPerMinute: 30,
   /** How strongly the previous realtime AI frame is blended into the next input (0..1). */
   feedbackAlpha: 0.8,
+  /** A saved video ends by holding the final painting this long, ms (after its crossfade). */
+  videoHoldMs: 3500,
   /** Crossfade time between AI images, ms. */
   crossfadeMs: { realtime: 250, single: 1500 },
 };
