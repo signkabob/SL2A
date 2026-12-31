@@ -83,7 +83,7 @@ GitHub never shows a secret again after you save it; that's normal.
 5. Expand **Set Worker secrets**: it should say `set …` for each key you added.
 
 **Check it:** open `https://sl2a-proxy.<your-subdomain>.workers.dev/health` in a browser tab. You should see something like
-`{"signspeak":true,"fal":true,"gemini":true,"turnstile":true,"perHour":6}`.
+`{"signspeak":true,"fal":true,"gemini":true,"turnstile":true,"perHour":60}`.
 `true` means that key is set on the Worker. (The page shows no keys, only true/false.)
 
 ### C3. Point the website at the Worker (tab "Variables" → "New repository variable")
@@ -111,7 +111,7 @@ Open signkabob.github.io/SL2A in a private window (so no keys of your own are st
 | The site never says "Free shared access" | `SL2A_PROXY_URL` is missing or mistyped, or **Deploy to GitHub Pages** wasn't re-run after setting it. |
 | "Shared access: bot check failed" | The Turnstile hostname isn't exactly `signkabob.github.io`, or the Site Key and Secret Key are from different widgets. |
 | "could not load the bot check" | An ad-blocker is blocking challenges.cloudflare.com. Allow it, or remove `TURNSTILE_SECRET` and `TURNSTILE_SITE_KEY` to run without the bot check. |
-| "limit of 6 shared recordings per hour" / "used up for today" | The limits working. Change them in `proxy/wrangler.toml` (`RECORDINGS_PER_HOUR`, `RECORDINGS_PER_DAY`) and push. |
+| "limit of 60 shared recordings per hour" / "used up for today" | The limits working. Change them in `proxy/wrangler.toml` (`RECORDINGS_PER_HOUR`, `RECORDINGS_PER_DAY`) and push. |
 | Sign-Speak error in the events log (e.g. `invalid_api_key`, `insufficient_credits`) | The Worker reached Sign-Speak; fix the key or credits, update `SIGN_SPEAK_SECRET_KEY`, re-run the proxy workflow. |
 
 **To stop sharing immediately:** Cloudflare → Workers & Pages → `sl2a-proxy` → Settings → **Delete**. Or delete the `SL2A_PROXY_URL` variable and re-run **Deploy to GitHub Pages**.

@@ -292,7 +292,7 @@ browser ── ticket ──► proxy ── Gemini key ──► Gemini       s
 - **Origin:** only `https://signkabob.github.io` (`ALLOWED_ORIGINS`). This stops other websites using it from a browser; scripts can fake an origin, which is what the next three are for.
 - **Bot check:** Cloudflare Turnstile, invisible unless Cloudflare is unsure (optional but recommended).
 - **Per recording:** a ticket allows 2 Sign-Speak sessions, 3 fal realtime tokens, 6 fal images and 16 Gemini calls, and expires after 5 minutes.
-- **Per visitor:** 6 recordings an hour, counted by a hash of the IP address (`RECORDINGS_PER_HOUR`). **Overall:** 150 recordings a day (`RECORDINGS_PER_DAY`).
+- **Per visitor:** 60 recordings an hour, counted by a hash of the IP address (`RECORDINGS_PER_HOUR`). **Overall:** 150 recordings a day (`RECORDINGS_PER_DAY`).
 - **Only what the app uses:** Sign-Speak requests are rebuilt to recognition only (no avatar, 120-second secrets, known models); fal and Gemini requests are limited to the app's models.
 - **Spending caps at the providers** are the real worst-case guarantee: set them too (below).
 

@@ -8,7 +8,7 @@ compatibility_date = "2026-12-01"
 # Sites allowed to use the proxy (comma-separated, exact origins).
 ALLOWED_ORIGINS = "https://signkabob.github.io"
 # Shared recordings per visitor (hashed IP) per hour, and for everyone per UTC day.
-RECORDINGS_PER_HOUR = "6"
+RECORDINGS_PER_HOUR = "60"
 RECORDINGS_PER_DAY = "150"
 
 [[durable_objects.bindings]]
