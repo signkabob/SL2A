@@ -19,6 +19,8 @@ export interface SettingsPanelProps {
   // Sign-Speak
   model: string;
   onModel: (m: string) => void;
+  eagerness: string;
+  onEagerness: (e: string) => void;
   handsFree: boolean;
   onHandsFree: (v: boolean) => void;
   status: SemanticStatus;
@@ -176,8 +178,16 @@ export function SettingsPanel(p: SettingsPanelProps) {
             ))}
           </select>
         </label>
+        <label className="field">
+          <span>Word timing</span>
+          <select value={p.eagerness} onChange={(e) => p.onEagerness(e.target.value)}>
+            <option value="eager">Fast: locks sooner, corrects less</option>
+            <option value="balanced">Balanced (default)</option>
+            <option value="patient">Careful: waits longer, corrects more</option>
+          </select>
+        </label>
         <p className="muted small">
-          Words lock in as you sign. <strong>glance</strong> is fastest (about 3 s per word) but a little less accurate;{' '}
+          The picture changes as soon as a sentence starts settling, before it fully locks. Words lock in as you sign. <strong>glance</strong> is fastest (about 3 s per word) but a little less accurate;{' '}
           <strong>view</strong> (about 5 s) and <strong>gaze</strong> (about 6 s) are as accurate as waiting for the whole
           sentence. Turn on <strong>CC</strong> to see what was recognised.
         </p>

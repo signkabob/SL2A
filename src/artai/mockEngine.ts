@@ -13,11 +13,17 @@ function hash(s: string): number {
 }
 
 export class MockEngine implements ArtEngine {
-  readonly realtime = false;
+  /** ?mockart=rt behaves like a realtime engine (frames in, images out), for testing. */
+  readonly realtime = new URLSearchParams(window.location.search).get('mockart') === 'rt';
   constructor(private cb: ArtCallbacks) {
-    cb.onStatus({ kind: 'ready', note: 'mock' });
+    cb.onStatus({ kind: 'ready', note: this.realtime ? 'mock realtime' : 'mock' });
   }
-  streamFrame(): void {}
+  streamFrame(prompt: string, image: string, tag?: number): void {
+    if (!this.realtime) return;
+    // Test hook: record what a realtime engine would receive.
+    ((window as unknown as { __sl2aFrames?: unknown[] }).__sl2aFrames ??= []).push({ t: performance.now(), prompt, tag });
+    this.render(prompt, image, true, tag, 250);
+  }
   final(prompt: string, image: string, tag?: number): Promise<void> {
     return new Promise((resolve) => {
       const done = this.cb.onImage;
@@ -26,6 +32,10 @@ export class MockEngine implements ArtEngine {
     });
   }
   phrase(prompt: string, image: string, tag?: number): void {
+    if (this.realtime) return this.streamFrame(prompt, image, tag);
+    this.render(prompt, image, false, tag, 300);
+  }
+  private render(prompt: string, image: string, realtime: boolean, tag: number | undefined, delay: number): void {
     this.cb.onStatus({ kind: 'working' });
     const img = new Image();
     img.onload = () => {
@@ -49,9 +59,9 @@ export class MockEngine implements ArtEngine {
         ctx.fill();
       }
       window.setTimeout(() => {
-        this.cb.onImage(c.toDataURL('image/png'), false, tag);
+        this.cb.onImage(c.toDataURL('image/png'), realtime, tag);
         this.cb.onStatus({ kind: 'ready', note: 'mock' });
-      }, 300);
+      }, delay);
     };
     img.src = image;
   }

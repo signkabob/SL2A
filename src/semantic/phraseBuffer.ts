@@ -6,8 +6,11 @@
  * segments we have already handled. Output:
  *   - `text`/`interim`   the current phrase for captions and prompts
  *                        (last ~12 words or ~20 s of finals, then any live interim words)
- *   - `onLocked(phrase, newText)` once per newly-final segment, which drives the
- *                        art AI and mood motifs
+ *   - `onLocked(phrase, newText)` once per newly-final segment (mood motifs, the
+ *                        final painting's transcript)
+ *   - `onScene(key, text)` as soon as a phrase is SETTLING (Sign-Speak status
+ *                        "finalizing", before it locks) and again if its final text
+ *                        differs: drives the live scene changes, a little sooner
  */
 
 import type { RecognitionResult, TranscriptSegment, TranscriptUpdate } from './signSpeakClient';
@@ -30,9 +33,19 @@ export class PhraseBuffer {
    * @param onLocked called for each newly final phrase. `span` is when it was signed
    *   (performance.now() ms), from the utterance start + segment times, if known.
    */
+  /** Last text announced to onScene per segment key. */
+  private announced = new Map<string, string>();
+
   constructor(
     private onLocked: (phrase: string, newText: string, result: RecognitionResult, span: { t0: number; t1: number } | null) => void,
+    private onScene: (key: string, text: string) => void = () => {},
   ) {}
+
+  private announce(key: string, text: string) {
+    if (this.announced.get(key) === text) return;
+    this.announced.set(key, text);
+    this.onScene(key, text);
+  }
 
   ingest(u: TranscriptUpdate, now = performance.now()): void {
     for (const s of u.segments) {
@@ -41,6 +54,7 @@ export class PhraseBuffer {
       if (s.status !== 'final') {
         if (text) this.live.set(key, s);
         else this.live.delete(key);
+        if (s.status === 'finalizing' && text) this.announce(key, text);
         continue;
       }
       this.live.delete(key);
@@ -48,6 +62,7 @@ export class PhraseBuffer {
       if (!text || this.seenFinal.has(dedupe)) continue;
       this.seenFinal.add(dedupe);
       if (this.seenFinal.size > 1000) this.seenFinal.clear();
+      this.announce(key, text);
       this.finals.push({ text, at: now });
       this.trim(now);
       this.onLocked(this.text, text, {
@@ -96,5 +111,6 @@ export class PhraseBuffer {
   clear(): void {
     this.finals = [];
     this.live.clear();
+    this.announced.clear();
   }
 }

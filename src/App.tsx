@@ -17,7 +17,7 @@ import { AiLayer } from './artai/aiLayer';
 import { FalEngine } from './artai/falEngine';
 import { enhanceWithGemini, GeminiEngine } from './artai/geminiEngine';
 import { MockEngine } from './artai/mockEngine';
-import { buildPrompt, enhancerInstruction } from './artai/promptBuilder';
+import { buildPrompt } from './artai/promptBuilder';
 import { RateLimiter, type ArtEngine, type ArtStatus, type EngineId } from './artai/types';
 import { PhraseBuffer } from './semantic/phraseBuffer';
 import { SessionSummary, type SessionDescription } from './tracking/sessionSummary';
@@ -88,6 +88,10 @@ export default function App() {
   const [decay, setDecay] = useState<number>(PAINT.defaultDecaySeconds);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [keys, setKeys] = useState(loadKeys);
+  const [eagerness, setEagerness] = useState(() => {
+    const e = loadPref<string>('eagerness', SIGN_SPEAK.eagerness);
+    return (SIGN_SPEAK.eagernessOptions as readonly string[]).includes(e) ? e : SIGN_SPEAK.eagerness;
+  });
   const [model, setModel] = useState(() => {
     const m = loadPref('ssModel', SIGN_SPEAK.defaultModel);
     return (SIGN_SPEAK.models as readonly string[]).includes(m) ? m : SIGN_SPEAK.defaultModel;
@@ -163,23 +167,87 @@ export default function App() {
   const settingsRef = useRef({ preset, enhance, gemAuth, maxPerMin });
   settingsRef.current = { preset, enhance, gemAuth, maxPerMin };
 
-  /** Prompt for the current phrase, style and facial mood. */
-  const currentPrompt = useRef(() =>
-    buildPrompt({
-      phrase: phraseRef.current.text,
-      scene: phraseRef.current.scene,
+  /**
+   * The live scene of the current recording: every sentence so far, in order, as soon
+   * as it settles (and updated if its final text differs). It adds up until the
+   * recording stops; the next recording starts fresh.
+   */
+  const scene = useRef<{ key: string; text: string }[]>([]);
+  /** What was signed so far, with timing where known (finals), for the layout words. */
+  const saidSoFar = (): SignedPhrase[] => {
+    const finals = sessionText.current;
+    const known = new Set(finals.map((f) => f.text));
+    const now = performance.now();
+    return [...finals, ...scene.current.filter((s) => !known.has(s.text)).map((s) => ({ text: s.text, span: null, lockedAt: now }))];
+  };
+
+  /**
+   * Prompt for the live scene: all sentences so far (or Gemini's composed scene),
+   * plus what MediaPipe has seen so far: facial mood and hand movement over the
+   * recording, where things were placed, and the current expression.
+   */
+  const currentPrompt = useRef(() => {
+    const ph = phraseRef.current;
+    const placed = placements.current.meaningful();
+    return buildPrompt({
+      phrase: ph.text,
+      scene: ph.scene,
       style: settingsRef.current.preset,
       mood: latest.current ? computeMood(latest.current.face, modulator.current.state) : { temperature: 0, contrast: 0, texture: 0 },
-    }),
-  );
+      session: summary.current.describe(),
+      layout: ph.scene ? undefined : plainLayout(saidSoFar(), placed) || undefined,
+    });
+  });
+  /** The last prompt sent to the art engine (Debug overlay). */
+  const lastPrompt = useRef('');
+  /** Follow-up frames still to send for the current scene (realtime only). */
+  const refineLeft = useRef(0);
 
-  /** One image for the current phrase (locked phrase or "Generate now"). */
+  /** Send one image request for the current scene, now (also "Generate now"). */
   const generate = useRef(() => {
     const e = engineRef.current;
     const p = painter.current;
     if (!e || !p) return;
-    e.phrase(currentPrompt.current(), p.snapshot(ART.snapshotSize), phraseRef.current.id || undefined);
+    const prompt = currentPrompt.current();
+    lastPrompt.current = prompt;
+    const spec = e.realtime ? e.streamSnapshot : undefined;
+    // Feed the last AI image back in, so the scene evolves instead of restarting from blank paper.
+    const ai = aiLayer.current?.hasImage && aiRef.current ? { canvas: aiRef.current, alpha: ART.feedbackAlpha } : undefined;
+    e.phrase(prompt, spec ? p.snapshot(spec.size, { ...spec, ai }) : p.snapshot(ART.snapshotSize, { ai }), phraseRef.current.id || undefined);
   });
+
+  /** A sentence settled or changed: the scene changes right away. */
+  const changeScene = useRef(() => {
+    const id = ++sentenceSeq.current;
+    const latestSentence = scene.current[scene.current.length - 1]?.text ?? '';
+    sentences.current.set(id, latestSentence);
+    if (!engineRef.current) {
+      captionForImage.current(id); // no art engine: no scene to wait for
+      return;
+    }
+    const ph = { id, text: scene.current.map((s) => s.text).join(' '), scene: undefined as string | undefined, changedAt: performance.now() };
+    phraseRef.current = ph;
+    refineLeft.current = engineRef.current.realtime ? ART.fal.refineFrames : 0;
+    generate.current(); // immediately, with the plain sentences
+    // Gemini's richer scene (words + placements + mood) arrives a moment later as a refinement.
+    const { enhance: enh, gemAuth: ga } = settingsRef.current;
+    if (enh && ga) {
+      enhanceWithGemini(ga, composeInstruction(saidSoFar(), placements.current.meaningful(), summary.current.describe(), recStart.current), 600).then((s) => {
+        if (phraseRef.current !== ph || !s || !liveRef.current) return; // a newer sentence arrived meanwhile
+        ph.scene = s;
+        refineLeft.current = engineRef.current?.realtime ? ART.fal.refineFrames : 0;
+        generate.current();
+      });
+    }
+  });
+  /** Upsert a sentence of the live scene; true if it is new or its text changed. */
+  const upsertScene = (key: string, text: string): boolean => {
+    const i = scene.current.findIndex((s) => s.key === key);
+    if (i >= 0 && scene.current[i].text === text) return false;
+    if (i >= 0) scene.current[i] = { key, text };
+    else scene.current.push({ key, text });
+    return true;
+  };
 
   // ---- Captions: one sentence at a time, shown when the art changes scene ----
   const captionTimers = useRef<number[]>([]);
@@ -208,27 +276,22 @@ export default function App() {
 
   const phrases = useRef<PhraseBuffer>(null!);
   if (!phrases.current) {
-    phrases.current = new PhraseBuffer((phrase, _newText, result, span) => {
-      modulator.current.ingest(result, performance.now());
-      sessionText.current.push({ text: _newText, span, lockedAt: performance.now() });
-      if (!liveRef.current) return; // words arriving after the recording go into the final painting only
-      const id = ++sentenceSeq.current;
-      sentences.current.set(id, _newText);
-      // No art engine: no scene changes to wait for, so caption right away.
-      if (!engineRef.current) captionForImage.current(id);
-      const ph = { id, text: phrase, scene: undefined as string | undefined, changedAt: performance.now() };
-      phraseRef.current = ph;
-      const { enhance: enh, gemAuth: ga } = settingsRef.current;
-      if (enh && ga && engineRef.current) {
-        enhanceWithGemini(ga, enhancerInstruction(phrase)).then((scene) => {
-          if (phraseRef.current !== ph) return; // a newer phrase arrived meanwhile
-          ph.scene = scene ?? undefined;
-          generate.current();
-        });
-      } else {
-        generate.current();
-      }
-    });
+    phrases.current = new PhraseBuffer(
+      (_phrase, newText, result, span) => {
+        // Locked: mood motifs, and the transcript of the final painting.
+        modulator.current.ingest(result, performance.now());
+        sessionText.current.push({ text: newText, span, lockedAt: performance.now() });
+      },
+      (key, text) => {
+        // Settling (or its final text differs): the live scene changes now.
+        if (!liveRef.current) return; // words arriving after the recording go into the final painting only
+        // One-image engines (Gemini, fal fallback) change once per sentence, on its first version.
+        const oneShot = engineRef.current && !engineRef.current.realtime;
+        const known = scene.current.some((s) => s.key === key);
+        if (!upsertScene(key, text) || (oneShot && known)) return;
+        changeScene.current();
+      },
+    );
   }
 
   // ---- Shared access: what the SL2A proxy offers ----------------------------
@@ -279,7 +342,6 @@ export default function App() {
     let last = performance.now();
     let lastVideoTime = -1;
     let fps = 0;
-    let lastStream = 0;
     const tick = () => {
       raf = requestAnimationFrame(tick);
       const now = performance.now();
@@ -315,25 +377,8 @@ export default function App() {
       if (liveRef.current) p.frame(null, modulator.current.state, modulator.current.takeMotifs(), dt);
       else p.hold(modulator.current.state);
 
-      // 4. Art AI: crossfade, and stream the painting to a realtime engine.
+      // 4. Art AI crossfade. (Frames are sent on scene changes, not continuously.)
       aiLayer.current?.update(dt);
-      const eng = engineRef.current;
-      if (eng?.realtime && liveRef.current) {
-        const interval = Math.max(ART.fal.intervalMs, 60_000 / settingsRef.current.maxPerMin);
-        const moving = (latest.current?.energy ?? 0) > 0.05 || now - phraseRef.current.changedAt < 3000 || !aiLayer.current?.hasImage;
-        if (moving && now - lastStream > interval) {
-          lastStream = now;
-          // Feed the last AI frame back in, so a subject that appears persists and
-          // sharpens over the next frames instead of being re-drawn from blank paper.
-          const ai = aiLayer.current?.hasImage && aiRef.current ? { canvas: aiRef.current, alpha: ART.feedbackAlpha } : undefined;
-          const spec = eng.streamSnapshot;
-          eng.streamFrame(
-            currentPrompt.current(),
-            spec ? p.snapshot(spec.size, { ...spec, ai }) : p.snapshot(ART.snapshotSize, { ai }),
-            phraseRef.current.id || undefined,
-          );
-        }
-      }
 
       // 5. Debug overlay.
       if (debugOn.current && debugRef.current) {
@@ -348,7 +393,7 @@ export default function App() {
           videoH: v?.videoHeight ?? 720,
           events: ssLogRef.current.slice(-6),
           heard: [phrases.current.text, phrases.current.interim && `[${phrases.current.interim}]`].filter(Boolean).join(' '),
-          prompt: engineRef.current ? currentPrompt.current() : undefined,
+          prompt: lastPrompt.current || undefined,
           session: lastSummaryRef.current,
           finalPrompt: finalPromptRef.current,
           placements: lastPlacementsRef.current,
@@ -451,6 +496,8 @@ export default function App() {
     phraseRef.current = { id: 0, text: '', scene: undefined, changedAt: -Infinity };
     sentences.current.clear();
     captionShown.current = 0;
+    scene.current = [];
+    lastPrompt.current = '';
     captionTimers.current.forEach((t) => window.clearTimeout(t));
     setCaptionText({ text: '', fresh: false });
     setLiveUntil(Date.now() + SESSION.maxSeconds * 1000);
@@ -504,6 +551,7 @@ export default function App() {
     const client = new SignSpeakClient({
       auth: ssAuth,
       model,
+      eagerness,
       handsFree,
       stream: stream.current,
       onTranscript: (u) => {
@@ -523,7 +571,7 @@ export default function App() {
     setSsLog([]);
     client.start();
     return () => client.stop();
-  }, [live, authId(ssAuth), model, handsFree]);
+  }, [live, authId(ssAuth), model, handsFree, eagerness]);
 
   // ---- Art engine ----------------------------------------------------------
   useEffect(() => {
@@ -544,6 +592,11 @@ export default function App() {
       onImage: (url: string, realtime: boolean, tag?: number) => {
         aiLayer.current?.show(url, realtime ? ART.crossfadeMs.realtime : ART.crossfadeMs.single);
         captionForImage.current(tag);
+        // Realtime: a follow-up frame (fed back the image just received) sharpens the new scene.
+        if (realtime && tag !== undefined && tag === phraseRef.current.id && refineLeft.current > 0 && liveRef.current) {
+          refineLeft.current--;
+          window.setTimeout(() => generate.current(), 30);
+        }
       },
       onStatus: setArtStatus,
     };
@@ -695,6 +748,11 @@ export default function App() {
           onForgetKey={(prov) => {
             clearKey(prov);
             setKeys(loadKeys());
+          }}
+          eagerness={eagerness}
+          onEagerness={(e) => {
+            savePref('eagerness', e);
+            setEagerness(e);
           }}
           model={model}
           onModel={(m) => {

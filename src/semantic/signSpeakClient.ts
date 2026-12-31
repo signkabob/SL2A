@@ -82,6 +82,8 @@ export interface SignSpeakOptions {
   model: string;
   /** Hands-free: Sign Activity Detection starts/stops recognition automatically. */
   handsFree: boolean;
+  /** How soon words lock: eager | balanced | patient (Sign-Speak continuous mode). */
+  eagerness?: string;
   stream: MediaStream;
   onTranscript: (u: TranscriptUpdate) => void;
   onStatus: (s: SemanticStatus) => void;
@@ -176,7 +178,7 @@ export class SignSpeakClient {
       interim: { model: SIGN_SPEAK.interimModel, rate_hz: SIGN_SPEAK.interimRateHz },
       fps: SIGN_SPEAK.fps,
       continuous: true,
-      eagerness: SIGN_SPEAK.eagerness,
+      eagerness: this.opts.eagerness ?? SIGN_SPEAK.eagerness,
     };
     const betas = ['slr-continuous'];
     if (this.opts.handsFree) {

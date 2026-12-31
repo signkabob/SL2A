@@ -84,7 +84,9 @@ export const SIGN_SPEAK = {
   interimRateHz: 3,
   fps: 30 as 15 | 30,
   /** eager | balanced | patient: how soon continuous mode locks words. */
+  /** Default word timing: 'eager' locks sooner and corrects less, 'patient' waits and corrects more. */
   eagerness: 'balanced',
+  eagernessOptions: ['eager', 'balanced', 'patient'],
   /** Camera size sent to Sign-Speak (the docs recommend ~640x480 for speed). */
   sendWidth: 640,
   sendHeight: 480,
@@ -105,8 +107,12 @@ export const ART = {
     realtimeSteps: 3,
     /** Used over the queue API when realtime is unavailable (returns an image URL). */
     restEndpoint: 'fal-ai/flux/dev/image-to-image',
-    /** Minimum ms between realtime frames. */
-    intervalMs: 350,
+    /**
+     * Realtime frames are sent when the scene changes (a sentence settles, or Gemini's
+     * composed scene arrives), not continuously. Each change gets this many follow-up
+     * frames, each fed back the image just received, to sharpen the new scene.
+     */
+    refineFrames: 1,
     /** REST image-to-image: how much the AI may depart from the painting (0 = copy, 1 = ignore). */
     strength: 0.85,
     steps: 12,

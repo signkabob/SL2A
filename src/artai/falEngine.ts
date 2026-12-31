@@ -52,8 +52,8 @@ export class FalEngine implements ArtEngine {
   private conn: { send(input: unknown): void; close(): void } | null = null;
   private closed = false;
   private inFlight = false;
-  /** Tag of the realtime frame in flight (one at a time, so the next result is for it). */
-  private sentTag: number | undefined;
+  /** Tags of realtime frames in flight, oldest first (results arrive in order). */
+  private sentTags: (number | undefined)[] = [];
   private sentAt = 0;
   private seed = Math.floor(Math.random() * 1e9);
 
@@ -84,13 +84,17 @@ export class FalEngine implements ArtEngine {
       onResult: (r: FalRealtimeOutput) => {
         this.inFlight = false;
         const img = r.images?.[r.images.length - 1];
-        if (!img?.content || this.closed) return;
+        if (!img?.content || this.closed) {
+          this.sentTags.shift();
+          return;
+        }
         const bytes = new Uint8Array(img.content); // copy into a plain ArrayBuffer for Blob
         const url = URL.createObjectURL(new Blob([bytes], { type: img.content_type ?? 'image/jpeg' }));
-        this.cb.onImage(url, true, this.sentTag);
+        this.cb.onImage(url, true, this.sentTags.shift());
       },
       onError: (err) => {
         this.inFlight = false;
+        this.sentTags = [];
         console.warn('[fal realtime]', err);
         this.conn?.close();
         this.conn = null;
@@ -130,7 +134,8 @@ export class FalEngine implements ArtEngine {
     if (!this.limiter.take(now)) return;
     this.inFlight = true;
     this.sentAt = now;
-    this.sentTag = tag;
+    this.sentTags.push(tag);
+    if (this.sentTags.length > 8) this.sentTags.shift();
     this.conn.send(this.realtimeInput(prompt, image));
   }
 
