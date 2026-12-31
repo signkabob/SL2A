@@ -116,11 +116,15 @@ export const ART = {
      */
     refineFrames: 1,
     /**
-     * Instant drawing: also redraw from the words still being signed (before a sentence
-     * settles) once they have held still this long, at most once per minGapMs, and only
-     * while this many requests of the per-minute cap are left for whole sentences.
+     * Instant drawing: also redraw from the words still being signed, at most once per minGapMs.
      */
-    live: { stableMs: 450, minGapMs: 1200, minWords: 2, reserve: 6 },
+    live: { minGapMs: 1200 },
+    /**
+     * Pacing, so that the per-minute cap lasts until the recording ends: this many pictures
+     * may come as fast as they like; after that, the extra ones (words still being signed, a
+     * sentence's second picture) wait their turn. A sentence's first picture always goes out.
+     */
+    quickPictures: 8,
     /** REST image-to-image: how much the AI may depart from the painting (0 = copy, 1 = ignore). */
     strength: 0.85,
     steps: 12,

@@ -40,12 +40,16 @@ export interface ArtEngine {
 export class RateLimiter {
   private times: number[] = [];
   constructor(public maxPerMinute: number) {}
-  /** Records and returns true if one more request is allowed now. */
-  take(now = performance.now()): boolean {
-    this.times = this.times.filter((t) => now - t < 60_000);
-    if (this.times.length >= this.maxPerMinute) return false;
+  /** Records and returns true if one more request is allowed now, leaving `keep` for later. */
+  take(keep = 0): boolean {
+    const now = performance.now();
+    if (this.remaining(now) <= keep) return false;
     this.times.push(now);
     return true;
+  }
+  /** Requests made since `t` (performance.now() ms, at most a minute ago). */
+  since(t: number): number {
+    return this.times.filter((x) => x >= t).length;
   }
   /** Requests still allowed in the current minute. */
   remaining(now = performance.now()): number {

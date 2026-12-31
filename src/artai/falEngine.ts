@@ -5,6 +5,9 @@
  *            a snapshot of the PAINTING (never the webcam) plus an edit instruction a few
  *            times a second and returns a re-imagined frame as raw JPEG bytes. Your
  *            strokes steer composition and colour; your signed words steer content.
+ *            The connection opens when a recording starts, with one small warm-up request,
+ *            so the first signed words don't wait for it. One frame is on its way at a
+ *            time; meanwhile only the newest waiting request is kept.
  *  fallback  if realtime fails, each locked phrase is sent once through the queue API
  *            ('fal-ai/flux/dev/image-to-image', which returns an image URL).
  *
@@ -44,6 +47,19 @@ interface FalRealtimeOutput {
   images?: { content?: Uint8Array; content_type?: string }[];
 }
 
+/** Requests of the per-minute cap left alone by everything but the final painting. */
+const KEEP_FOR_FINAL = 1;
+
+/** White paper in the realtime input format, for the warm-up request. */
+function blankImage(): string {
+  const c = document.createElement('canvas');
+  c.width = c.height = ART.fal.realtimeSnapshot.size;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#fff';
+  g.fillRect(0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', 0.5);
+}
+
 export class FalEngine implements ArtEngine {
   realtime = true;
   readonly streamSnapshot: SnapshotSpec = ART.fal.realtimeSnapshot;
@@ -51,10 +67,11 @@ export class FalEngine implements ArtEngine {
   private ready: Promise<FalClient>;
   private conn: { send(input: unknown): void; close(): void } | null = null;
   private closed = false;
-  private inFlight = false;
-  /** Tags of realtime frames in flight, oldest first (results arrive in order). */
-  private sentTags: (number | undefined)[] = [];
-  private sentAt = 0;
+  /** The realtime frame on its way ('warm-up' for the first one, which is never shown). */
+  private inFlight: { tag?: number; warmUp?: boolean } | null = null;
+  /** Newest request waiting for the frame on its way, or for the connection. */
+  private pending: { prompt: string; image: string; tag?: number } | null = null;
+  private lostTimer = 0;
   private seed = Math.floor(Math.random() * 1e9);
 
   constructor(
@@ -82,26 +99,45 @@ export class FalEngine implements ArtEngine {
       // Shared access: a short-lived token from the SL2A proxy (own key: the client mints one itself).
       ...(auth.kind === 'shared' ? { tokenProvider: () => sharedToken(auth), tokenExpirationSeconds: 120 } : {}),
       onResult: (r: FalRealtimeOutput) => {
-        this.inFlight = false;
+        const sent = this.inFlight;
+        this.settle();
         const img = r.images?.[r.images.length - 1];
-        if (!img?.content || this.closed) {
-          this.sentTags.shift();
-          return;
-        }
+        if (!img?.content || this.closed || sent?.warmUp) return;
         const bytes = new Uint8Array(img.content); // copy into a plain ArrayBuffer for Blob
         const url = URL.createObjectURL(new Blob([bytes], { type: img.content_type ?? 'image/jpeg' }));
-        this.cb.onImage(url, true, this.sentTags.shift());
+        this.cb.onImage(url, true, sent?.tag);
       },
       onError: (err) => {
-        this.inFlight = false;
-        this.sentTags = [];
+        if (this.closed || !this.conn) return; // hung up already (recording over)
         console.warn('[fal realtime]', err);
         this.conn?.close();
         this.conn = null;
         this.realtime = false;
         this.cb.onStatus({ kind: 'limited', note: `realtime unavailable (${errorText(err)}); generating once per phrase instead` });
+        const next = this.pending;
+        this.settle(false);
+        if (next) this.phrase(next.prompt, next.image, next.tag);
       },
     });
+    // (Not with a very low per-minute cap: a picture nobody sees would use up too much of it.)
+    if (this.limiter.maxPerMinute >= 10) this.transmit({ prompt: 'a blank sheet of paper (warm-up)', image: blankImage() }, true);
+  }
+
+  /** The frame on its way has arrived (or is lost): send the newest waiting request. */
+  private settle(sendNext = true) {
+    window.clearTimeout(this.lostTimer);
+    this.inFlight = null;
+    const next = this.pending;
+    this.pending = null;
+    if (sendNext && next && !this.closed) this.streamFrame(next.prompt, next.image, next.tag);
+  }
+
+  private transmit(req: { prompt: string; image: string; tag?: number }, warmUp = false) {
+    if (!this.conn || !this.limiter.take(KEEP_FOR_FINAL)) return;
+    this.inFlight = { tag: req.tag, warmUp };
+    // In case a reply is lost. The first one also covers connecting and the model's start.
+    this.lostTimer = window.setTimeout(() => this.settle(), warmUp ? 10_000 : 3000);
+    this.conn.send(this.realtimeInput(req.prompt, req.image));
   }
 
   /** Realtime klein is an edit model: it takes an instruction, not a description. */
@@ -127,26 +163,18 @@ export class FalEngine implements ArtEngine {
   }
 
   streamFrame(prompt: string, image: string, tag?: number): void {
-    if (!this.conn || !this.realtime) return;
-    const now = performance.now();
-    // One frame in flight at a time (with a timeout in case a reply is lost).
-    if (this.inFlight && now - this.sentAt < 3000) return;
-    if (!this.limiter.take(now)) return;
-    this.inFlight = true;
-    this.sentAt = now;
-    this.sentTags.push(tag);
-    if (this.sentTags.length > 8) this.sentTags.shift();
-    this.conn.send(this.realtimeInput(prompt, image));
+    if (!this.realtime || this.closed) return;
+    // Still connecting, or a frame is on its way: this one goes next, unless a newer one replaces it.
+    if (!this.conn || this.inFlight) this.pending = { prompt, image, tag };
+    else this.transmit({ prompt, image, tag });
   }
 
   phrase(prompt: string, image: string, tag?: number): void {
     if (this.realtime) {
-      // Realtime: the next streamed frame already carries the new prompt; nudge one now.
-      this.inFlight = false;
       this.streamFrame(prompt, image, tag);
       return;
     }
-    if (!this.client || !this.limiter.take()) return;
+    if (!this.client || !this.limiter.take(KEEP_FOR_FINAL)) return;
     this.cb.onStatus({ kind: 'working' });
     this.client
       .subscribe(ART.fal.restEndpoint, { input: this.restInput(prompt, image) })
@@ -160,8 +188,7 @@ export class FalEngine implements ArtEngine {
 
   /** Final painting: one queue request (higher quality than a realtime frame). */
   async final(prompt: string, image: string, tag?: number): Promise<void> {
-    this.conn?.close(); // stop realtime frames first
-    this.conn = null;
+    this.disconnect(); // stop realtime frames first
     if (!this.limiter.take()) {
       this.cb.onStatus({ kind: 'limited', note: 'per-minute cap reached; no final painting' });
       return;
@@ -180,6 +207,13 @@ export class FalEngine implements ArtEngine {
 
   close(): void {
     this.closed = true;
+    this.disconnect();
+  }
+
+  private disconnect() {
+    window.clearTimeout(this.lostTimer);
+    this.pending = null;
+    this.inFlight = null;
     this.conn?.close();
     this.conn = null;
   }

@@ -60,6 +60,8 @@ type Phase = { kind: 'intro' } | { kind: 'loading'; message: string } | { kind: 
 /** Art-request tag of the end-of-recording painting (its caption is the last sentence). */
 const FINAL_TAG = -1;
 const NO_FACE: FaceFeatures = { present: false, browRaise: 0, browFurrow: 0, mouthOpen: 0, smile: 0, frown: 0, headTilt: 0, outline: [], mouth: null };
+/** Something to picture yet? Not just "I", "the" or "it is". */
+const drawable = (words: string) => /(?<!\p{L})(?!(?:the|and|are|was|but|for|not|you|she|her|his|him|has|had|its|this|that|they)(?!\p{L}))\p{L}{3,}/iu.test(words);
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 export default function App() {
@@ -241,6 +243,14 @@ export default function App() {
     e.phrase(prompt, spec ? p.snapshot(spec.size, { ...spec, ai }) : p.snapshot(ART.snapshotSize, { ai }), phraseRef.current.id || undefined);
   });
 
+  /** May an extra picture go out now, or would the per-minute cap run out before the recording ends? */
+  const onPace = useRef(() => {
+    const cap = limiter.current.maxPerMinute - 1; // one is kept for the final painting
+    const quick = Math.min(ART.fal.quickPictures, cap);
+    const elapsed = Math.min(1, (performance.now() - recStart.current) / (SESSION.maxSeconds * 1000));
+    return limiter.current.since(recStart.current) < quick + (cap - quick) * elapsed;
+  });
+
   /** A sentence settled or changed (or, with instant drawing, the words being signed did): the scene changes now. */
   const changeScene = useRef((opts: { live?: boolean } = {}) => {
     const id = ++sentenceSeq.current;
@@ -261,10 +271,12 @@ export default function App() {
     phraseRef.current = ph;
     const realtime = engineRef.current.realtime;
     const { enhance: enh, gemAuth: ga, context: ctx } = settingsRef.current;
-    const composing = !opts.live && enh && !!ga;
-    // Two frames per sentence: this one, then Gemini's scene, or a follow-up frame without Gemini.
+    const second = !opts.live && (!realtime || onPace.current());
+    const composing = second && enh && !!ga;
+    // Two frames per sentence: this one, then Gemini's scene, or a follow-up frame without Gemini
+    // (only this one while the per-minute cap is short).
     // Words still being signed get one quick frame only (they will change).
-    refineLeft.current = realtime && !opts.live && !composing ? ART.fal.refineFrames : 0;
+    refineLeft.current = realtime && second && !composing ? ART.fal.refineFrames : 0;
     generate.current(); // immediately, with the plain sentences
     if (!composing || !ga) return;
     // Gemini's richer scene (words + placements + mood) arrives a moment later as the second frame.
@@ -303,21 +315,27 @@ export default function App() {
   const liveTimer = useRef(0);
   const lastLiveDrawn = useRef('');
   const lastLiveAt = useRef(-Infinity);
+  /** The newest words, for the redraw that is already scheduled. */
+  const liveWords = useRef('');
   const onLiveWords = useRef((words: string) => {
-    window.clearTimeout(liveTimer.current);
-    const e = engineRef.current;
-    if (!liveRef.current || !settingsRef.current.instant || !e?.realtime) return;
-    const L = ART.fal.live;
-    if (words.split(/\s+/).filter(Boolean).length < L.minWords || words === lastLiveDrawn.current) return;
-    const wait = Math.max(L.stableMs, L.minGapMs - (performance.now() - lastLiveAt.current));
+    liveWords.current = words;
+    // Updates arrive about three times a second. They must not restart the wait: while
+    // someone keeps signing it would never end, and nothing would be drawn.
+    if (liveTimer.current || !settingsRef.current.instant || !drawable(words) || words === lastLiveDrawn.current) return;
     liveTimer.current = window.setTimeout(() => {
-      // Keep requests in reserve for whole sentences (the per-minute cap applies to both).
-      if (!liveRef.current || limiter.current.remaining() <= L.reserve) return;
-      lastLiveDrawn.current = words;
+      liveTimer.current = 0;
+      const w = liveWords.current;
+      if (!liveRef.current || !engineRef.current?.realtime || !drawable(w) || w === lastLiveDrawn.current) return;
+      if (!onPace.current()) return;
+      lastLiveDrawn.current = w;
       lastLiveAt.current = performance.now();
-      scene.current.live = words;
+      scene.current.live = w;
       changeScene.current({ live: true });
-    }, wait);
+    }, Math.max(0, lastLiveAt.current + ART.fal.live.minGapMs - performance.now()));
+  });
+  const cancelLiveWords = useRef(() => {
+    window.clearTimeout(liveTimer.current);
+    liveTimer.current = 0;
   });
 
   if (!phrases.current) {
@@ -329,7 +347,7 @@ export default function App() {
         const settled = phrases.current.settled().map((s) => s.text);
         const isNew = settled.length > scene.current.settled.length;
         scene.current = { settled, live: '' }; // the settled sentence replaces the words it grew from
-        window.clearTimeout(liveTimer.current);
+        cancelLiveWords.current();
         lastLiveDrawn.current = '';
         // One-image engines (Gemini, fal fallback) change once per sentence, on its first version.
         const oneShot = engineRef.current && !engineRef.current.realtime;
@@ -595,6 +613,9 @@ export default function App() {
     captionShown.current = 0;
     scene.current = { settled: [], live: '' };
     lastPrompt.current = '';
+    cancelLiveWords.current();
+    lastLiveDrawn.current = '';
+    lastLiveAt.current = -Infinity;
     clearCaption.current();
     startVideo.current();
     setLiveUntil(Date.now() + SESSION.maxSeconds * 1000);
@@ -607,7 +628,7 @@ export default function App() {
     if (!finalizing) return;
     let cancelled = false;
     recorder.current?.pause(); // the wait for the final painting isn't filmed
-    window.clearTimeout(liveTimer.current);
+    cancelLiveWords.current();
     const desc = summary.current.describe();
     setLastSummary(desc);
     placements.current.finish();
@@ -929,6 +950,7 @@ export default function App() {
 function statusText(sem: SemanticStatus, art: ArtStatus): { text: string; error?: boolean } | null {
   if (sem.kind === 'error') return { text: `Sign recognition stopped: ${sem.message}`, error: true };
   if (art.kind === 'error') return { text: `The art AI has a problem: ${art.message}`, error: true };
+  if (art.kind === 'limited' && art.note.startsWith('realtime unavailable')) return { text: "Quick drawing isn't available right now: one picture per sentence" };
   if (sem.kind === 'connecting') return { text: 'Getting ready to read your signs…' };
   if (sem.kind === 'waiting') return { text: `Waiting for a free spot${sem.position ? ` (number ${sem.position} in line)` : ''}…` };
   return null;

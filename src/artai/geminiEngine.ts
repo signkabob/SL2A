@@ -65,7 +65,7 @@ export class GeminiEngine implements ArtEngine {
       if (this.timer === null) this.timer = window.setTimeout(() => ((this.timer = null), this.pump()), wait);
       return;
     }
-    if (!this.limiter.take()) {
+    if (!this.limiter.take(1)) { // one is kept for the final painting
       this.cb.onStatus({ kind: 'limited', note: 'per-minute cap reached' });
       return;
     }
