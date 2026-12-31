@@ -278,16 +278,16 @@ export function SettingsPanel(p: SettingsPanelProps) {
         {(p.engine === 'gemini' || p.enhance) && (
           <>
             <p className="muted">
-              {p.engine === 'gemini' ? 'Creates a new painting each time you finish a phrase (a few seconds each). ' : 'Used to enhance prompts. '}
+              {p.engine === 'gemini' ? 'Creates a new painting each time you finish a phrase (a few seconds each). ' : 'Composes the scene of the final painting. '}
               Key from <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">Google AI Studio</a>.
               Restrict it to the Generative Language API and to this site.
             </p>
             <KeyForm provider="gemini" info={p.keys.gemini} placeholder="Gemini API key" onSave={p.onSaveKey} onForget={p.onForgetKey} />
           </>
         )}
-        <label className="check" title="A Gemini text model rewrites the signed phrase (often ASL gloss) into a vivid scene before it is painted">
+        <label className="check" title="Gemini turns your words, sign placement, mood and context into one scene for the final painting. The pictures while you sign always use your words as they are.">
           <input type="checkbox" checked={p.enhance} onChange={(e) => p.onEnhance(e.target.checked)} />
-          Enhance prompts with Gemini text
+          Compose the final painting with Gemini
         </label>
         <label className="field">
           <span>AI layer opacity</span>

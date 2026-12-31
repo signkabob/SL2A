@@ -15,7 +15,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ART, PAINT, SESSION, SIGN_SPEAK } from './config';
 import { AiLayer } from './artai/aiLayer';
 import { FalEngine } from './artai/falEngine';
-import { enhanceWithGemini, GeminiEngine } from './artai/geminiEngine';
+import { enhanceWithGemini, GeminiEngine, warmGemini } from './artai/geminiEngine';
 import { MockEngine } from './artai/mockEngine';
 import { buildPrompt, recentSentences } from './artai/promptBuilder';
 import { RateLimiter, type ArtEngine, type ArtStatus, type EngineId } from './artai/types';
@@ -87,8 +87,8 @@ export default function App() {
   const recStart = useRef(0);
   /** Resolves when Sign-Speak has sent the last words of the stopped recording. */
   const lastWords = useRef<Promise<void>>(Promise.resolve());
-  /** Current locked phrase and (optional) enhanced scene, read by the frame loop. */
-  const phraseRef = useRef({ id: 0, text: '', earlier: '', scene: '' as string | undefined, changedAt: -Infinity });
+  /** The words of the current live scene: the newest sentence and the ones before it. */
+  const phraseRef = useRef({ id: 0, text: '', earlier: '', changedAt: -Infinity });
   /** The newest sentence of each scene by id: art requests carry the id, and its caption shows when its scene arrives. */
   const sentences = useRef(new Map<number, string>());
   const sentenceSeq = useRef(0);
@@ -129,7 +129,7 @@ export default function App() {
   const [artStatus, setArtStatus] = useState<ArtStatus>({ kind: 'off' });
   const [aiOpacity, setAiOpacity] = useState(() => Number(loadPref('aiOpacity', '0.85')));
   const [maxPerMin, setMaxPerMin] = useState(() => Number(loadPref('maxPerMin', String(ART.defaultMaxPerMinute))));
-  const [enhance, setEnhance] = useState(() => loadPref<string>('enhance', '0') === '1');
+  const [enhance, setEnhance] = useState(() => loadPref<string>('enhance', '1') === '1');
   /** Video session: cloud services run only while this is set (auto-stops after SESSION.maxSeconds). */
   const [liveUntil, setLiveUntil] = useState<number | null>(null);
   const [remaining, setRemaining] = useState(0);
@@ -165,19 +165,25 @@ export default function App() {
   const gemAuth = authFor('gemini');
   const ssAuthRef = useRef(ssAuth);
   ssAuthRef.current = ssAuth;
-  /** Does starting a recording now need a shared-access ticket? */
+  /** Can a recording not run without a shared-access ticket? */
+  const ticketRequired = useRef<() => boolean>(() => false);
+  ticketRequired.current = () =>
+    usesShared('signspeak') || (engine === 'fal' && usesShared('fal')) || (engine === 'gemini' && usesShared('gemini'));
+  /** Would a recording now use shared access? (With one's own keys, perhaps only for Gemini's final scene.) */
   const needsTicket = useRef<() => boolean>(() => false);
   needsTicket.current = () =>
-    usesShared('signspeak') ||
-    (engine === 'fal' && usesShared('fal')) ||
-    (engine === 'gemini' && usesShared('gemini')) ||
-    (enhance && engine !== 'off' && usesShared('gemini'));
+    ticketRequired.current() || (enhance && engine !== 'off' && usesShared('gemini'));
 
   /** Can a recording do anything? (Sign recognition, or at least an art engine, is reachable.) */
   const canRecord =
     !!keys.signspeak.key || !!sharedAvail?.signspeak || engine === 'mock' || ((engine === 'fal' || engine === 'gemini') && (!!keys[engine].key || !!sharedAvail?.[engine]));
   const canRecordRef = useRef(canRecord);
   canRecordRef.current = canRecord;
+
+  // Load Gemini's client during the recording, so the final painting doesn't wait for it.
+  useEffect(() => {
+    if (live && enhance && gemAuth) warmGemini(gemAuth);
+  }, [live, enhance, authId(gemAuth)]);
 
   // Bot check for the next recording, ahead of time.
   useEffect(() => {
@@ -211,7 +217,7 @@ export default function App() {
   };
 
   /**
-   * Prompt for the live scene: Gemini's composed scene, or else the newest sentence
+   * Prompt for the live scene: the newest sentence
    * with the ones just before it, plus what MediaPipe has seen so far (facial mood
    * and hand movement over the recording, and where things were placed).
    */
@@ -221,12 +227,11 @@ export default function App() {
     return buildPrompt({
       phrase: ph.text,
       earlier: ph.earlier,
-      scene: ph.scene,
       fromText: !!engineRef.current?.paintsFromText && !engineRef.current.realtime,
       style: settingsRef.current.preset,
       mood: latest.current ? computeMood(latest.current.face, modulator.current.state) : { temperature: 0, contrast: 0, texture: 0 },
       session: summary.current.describe(),
-      layout: ph.scene ? undefined : plainLayout(saidSoFar(), placed) || undefined,
+      layout: plainLayout(saidSoFar(), placed) || undefined,
       context: settingsRef.current.context,
     });
   });
@@ -283,28 +288,17 @@ export default function App() {
       id,
       text: said[said.length - 1] ?? '',
       earlier: recentSentences(said.slice(0, -1), ART.earlierWords),
-      scene: undefined as string | undefined,
       changedAt: performance.now(),
     };
     phraseRef.current = ph;
     drawnFrom.current.set(id, ph.text);
     const realtime = engineRef.current.realtime;
-    const { enhance: enh, gemAuth: ga, context: ctx } = settingsRef.current;
-    const second = !opts.live && (!realtime || onPace.current());
-    const composing = second && enh && !!ga;
-    // Two frames per sentence: this one, then Gemini's scene, or a follow-up frame without Gemini
-    // (only this one while the per-minute cap is short).
-    // Words still being signed get one quick frame only (they will change).
-    refineLeft.current = realtime && second && !composing ? ART.fal.refineFrames : 0;
-    generate.current(); // immediately, with the plain sentences
-    if (!composing || !ga) return;
-    // Gemini's richer scene (words + placements + mood) arrives a moment later as the second frame.
-    enhanceWithGemini(ga, composeInstruction(saidSoFar(), placements.current.meaningful(), summary.current.describe(), recStart.current, ctx, true), 600).then((s) => {
-      if (phraseRef.current !== ph || !liveRef.current) return; // a newer sentence arrived meanwhile
-      if (!s && !realtime) return;
-      ph.scene = s ?? undefined; // no scene (Gemini failed): the follow-up frame instead
-      generate.current();
-    });
+    // Two frames per sentence: this one, then a follow-up frame that sharpens it (only this one
+    // while the per-minute cap is short). Words still being signed get one quick frame only
+    // (they will change). Live pictures use the signed words as they are: Gemini composes
+    // the final painting only.
+    refineLeft.current = realtime && !opts.live && onPace.current() ? ART.fal.refineFrames : 0;
+    generate.current();
   });
   // ---- Captions: one sentence at a time, shown when the art changes scene ----
   const captionTimer = useRef(0);
@@ -433,10 +427,9 @@ export default function App() {
     fetchSharedAvailability().then((h) => {
       if (!h) return;
       setSharedAvail(h);
-      // First visit (nothing chosen yet): use the shared art engine and scene composer.
+      // First visit (nothing chosen yet): use the shared art engine.
       if (h.fal && !loadPref<string>('engine', '')) setEngine('fal');
       else if (h.gemini && !loadPref<string>('engine', '')) setEngine('gemini');
-      if (h.gemini && !loadPref<string>('enhance', '')) setEnhance(true);
     });
   }, []);
 
@@ -616,18 +609,18 @@ export default function App() {
       const r = await requestTicket();
       startingRef.current = false;
       setStarting(false);
-      if ('error' in r) {
+      if ('ticket' in r) t = r.ticket;
+      else if (ticketRequired.current()) {
         showNotice.current(r.error);
         return;
       }
-      t = r.ticket;
     }
     setTicket(t);
     summary.current.reset();
     placements.current.reset();
     recStart.current = performance.now();
     phrases.current.clear();
-    phraseRef.current = { id: 0, text: '', earlier: '', scene: undefined, changedAt: -Infinity };
+    phraseRef.current = { id: 0, text: '', earlier: '', changedAt: -Infinity };
     sentences.current.clear();
     drawnFrom.current.clear();
     captionShown.current = 0;
@@ -694,7 +687,7 @@ export default function App() {
       // Gemini composes one scene from the words, where they were placed, and the mood.
       const scene =
         enh && ga && phrase
-          ? ((await enhanceWithGemini(ga, composeInstruction(said, placed, desc, recStart.current, settingsRef.current.context), 600)) ?? undefined)
+          ? ((await enhanceWithGemini(ga, composeInstruction(said, placed, desc, recStart.current, settingsRef.current.context), 1000)) ?? undefined)
           : undefined;
       if (cancelled) return;
       const layout = scene ? undefined : plainLayout(said, placed) || undefined;

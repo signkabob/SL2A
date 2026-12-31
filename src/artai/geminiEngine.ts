@@ -2,7 +2,8 @@
  * Gemini engine: one image per locked phrase (a few seconds each), from the prompt
  * plus a snapshot of the PAINTING (never the webcam) so your strokes guide the
  * composition. Tries each configured image model in turn until one works.
- * Also offers `enhance()`: a cheap text model that rewrites ASL gloss into a scene.
+ * Also offers `enhanceWithGemini()`: a cheap text model that composes the scene of the
+ * final painting from what was signed.
  */
 
 import { authId, type Auth } from '../semantic/shared';
@@ -153,15 +154,24 @@ export class GeminiEngine implements ArtEngine {
   }
 }
 
-/** Gemini text model: ASL gloss -> one-line scene description. Returns null on any failure. */
+/** Loads the client library ahead of the first request. */
+export function warmGemini(auth: Auth): void {
+  client(auth).catch(() => {}); // any error shows when it is used
+}
+
+/** Gemini text model: what was signed -> one scene description. Returns null on any failure, or if it takes too long. */
 export async function enhanceWithGemini(auth: Auth, instruction: string, maxChars = 300): Promise<string | null> {
+  const deadline = performance.now() + ART.gemini.sceneTimeoutMs;
   try {
     const ai = await client(auth);
     for (const model of ART.gemini.textModels) {
       try {
-        const res = await ai.models.generateContent({ model, contents: instruction });
+        const late = new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error('no answer in time')), Math.max(0, deadline - performance.now())));
+        const res = await Promise.race([ai.models.generateContent({ model, contents: instruction }), late]);
         const text = res.text?.trim().replace(/\s*\n+\s*/g, ' ');
-        if (text) return text.slice(0, maxChars);
+        if (text && text.length <= maxChars) return text;
+        // Too long: up to the last whole sentence that fits.
+        if (text) return text.slice(0, maxChars).replace(/([.!?])[^.!?]*$/, '$1');
       } catch (err) {
         if (!isModelMissing(err)) throw err;
       }

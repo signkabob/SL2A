@@ -45,8 +45,6 @@ export function composeInstruction(
   mood: { mood: string; motion: string } | null,
   recStart: number,
   context = '',
-  /** Still recording: the newest sentence leads the picture. */
-  live = false,
 ): string {
   const lines = [
     'A Deaf signer just signed in American Sign Language. Sign-Speak recognised the English below. ASL places ' +
@@ -80,9 +78,10 @@ export function composeInstruction(
       'name the concrete subjects, say where each one is in the picture (left/right, foreground/background, high/low), ' +
       'and let the expression and movement set the mood, light and colour. Ignore placements that clearly do not ' +
       'locate anything. ' +
-      (live ? 'The signer is still signing: make the newest sentence the main subject, with the earlier ones around it. ' : '') +
+      'Keep to what was signed: include every person, animal, thing and action, with its number and colour, and ' +
+      'invent no others. If the signer corrected something, show the correction only. ' +
       'Do not name an art style or medium: that is chosen separately. ' +
-      'At most 70 words, one paragraph, imagery only: no quotes, no lettering, no explanations.',
+      'At most 110 words, one paragraph, imagery only: no quotes, no lettering, no explanations.',
   );
   return lines.join('\n');
 }

@@ -119,8 +119,8 @@ export const ART = {
     restPixels: 980_000,
     /**
      * Realtime frames are sent when the scene changes, not continuously: two per sentence.
-     * The first goes out as the sentence settles. The second is Gemini's composed scene or,
-     * without Gemini, this many follow-up frames, each fed back the image just received.
+     * The first goes out as the sentence settles, then this many follow-up frames, each fed
+     * back the image just received.
      */
     refineFrames: 1,
     /**
@@ -139,6 +139,8 @@ export const ART = {
     imageModels: ['gemini-3.1-flash-image', 'gemini-2.5-flash-image'],
     textModels: ['gemini-3.5-flash-lite', 'gemini-2.5-flash-lite'],
     minIntervalMs: 6000,
+    /** The final painting waits at most this long for Gemini's scene, then uses the plain words. */
+    sceneTimeoutMs: 8000,
   },
   /** Earlier sentences named in a live prompt: about this many words, newest first (the final painting uses all). */
   earlierWords: 30,
