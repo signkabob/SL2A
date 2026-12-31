@@ -47,6 +47,11 @@ export class RateLimiter {
     this.times.push(now);
     return true;
   }
+  /** Requests still allowed in the current minute. */
+  remaining(now = performance.now()): number {
+    this.times = this.times.filter((t) => now - t < 60_000);
+    return this.maxPerMinute - this.times.length;
+  }
 }
 
 export function errorText(err: unknown): string {

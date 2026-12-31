@@ -127,3 +127,7 @@ select option { background: #1c1a24; }
   padding: 10px 16px; border-radius: 10px; background: rgba(160, 40, 60, 0.92); color: #fff; font-size: 15px; cursor: pointer;
 }
 .turnstile { position: fixed; left: 50%; bottom: 140px; transform: translateX(-50%); z-index: 30; }
+
+.settings .context textarea { width: 100%; resize: vertical; font: inherit; padding: 6px 8px; border-radius: 6px; }
+.settings .field.context { flex-direction: column; align-items: stretch; gap: 4px; }
+.settings .context textarea { background: rgba(255, 255, 255, 0.06); color: inherit; border: 1px solid rgba(255, 255, 255, 0.18); }

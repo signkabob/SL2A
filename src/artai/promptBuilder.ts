@@ -21,6 +21,8 @@ export interface PromptInput {
   session?: { mood: string; motion: string } | null;
   /** Layout from where signs were placed, in plain words (used when Gemini did not compose the scene). */
   layout?: string;
+  /** Context the signer gave before recording (topic, setting, names), like an interpreter's briefing. */
+  context?: string;
 }
 
 /**
@@ -46,8 +48,10 @@ export function buildPrompt(p: PromptInput): string {
     return `a ${STYLE[p.style]} of an abstract gestural composition of flowing motion, ${tail}`;
   }
   const subject = p.scene?.trim() || `the scene this describes, shown literally: ${phrase}`;
+  // Gemini's scene already took the context into account; otherwise name it as the setting.
+  const context = !p.scene?.trim() && p.context?.trim() ? ` Setting and context: ${p.context.trim().replace(/[.!?]+$/, '')}.` : '';
   return (
-    `a ${STYLE[p.style]} clearly depicting ${subject}. ` +
+    `a ${STYLE[p.style]} clearly depicting ${subject}.${context} ` +
     'Concrete, recognizable figurative subjects in a complete scene; the existing marks are only a loose guide for colour and layout. ' +
     tail
   );

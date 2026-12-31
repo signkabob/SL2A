@@ -50,6 +50,8 @@ type Phase = { kind: 'intro' } | { kind: 'loading'; message: string } | { kind: 
 
 /** Art-request tag of the end-of-recording painting (its caption replays the recording's sentences). */
 const FINAL_TAG = -1;
+/** Scene entry for words still being signed (instant drawing). */
+const LIVE_KEY = '__live';
 
 export default function App() {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -88,6 +90,10 @@ export default function App() {
   const [decay, setDecay] = useState<number>(PAINT.defaultDecaySeconds);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [keys, setKeys] = useState(loadKeys);
+  /** Instant drawing: redraw from words still being signed, before a sentence settles. */
+  const [instant, setInstant] = useState(() => loadPref<string>('instant', '1') === '1');
+  /** Optional context for interpretation and the scene (topic, setting, names). */
+  const [context, setContext] = useState(() => loadPref<string>('context', ''));
   const [eagerness, setEagerness] = useState(() => {
     const e = loadPref<string>('eagerness', SIGN_SPEAK.eagerness);
     return (SIGN_SPEAK.eagernessOptions as readonly string[]).includes(e) ? e : SIGN_SPEAK.eagerness;
@@ -164,8 +170,8 @@ export default function App() {
   semStatusRef.current = semStatus;
   const liveRef = useRef(live);
   liveRef.current = live;
-  const settingsRef = useRef({ preset, enhance, gemAuth, maxPerMin });
-  settingsRef.current = { preset, enhance, gemAuth, maxPerMin };
+  const settingsRef = useRef({ preset, enhance, gemAuth, maxPerMin, instant, context });
+  settingsRef.current = { preset, enhance, gemAuth, maxPerMin, instant, context };
 
   /**
    * The live scene of the current recording: every sentence so far, in order, as soon
@@ -196,6 +202,7 @@ export default function App() {
       mood: latest.current ? computeMood(latest.current.face, modulator.current.state) : { temperature: 0, contrast: 0, texture: 0 },
       session: summary.current.describe(),
       layout: ph.scene ? undefined : plainLayout(saidSoFar(), placed) || undefined,
+      context: settingsRef.current.context,
     });
   });
   /** The last prompt sent to the art engine (Debug overlay). */
@@ -216,23 +223,26 @@ export default function App() {
     e.phrase(prompt, spec ? p.snapshot(spec.size, { ...spec, ai }) : p.snapshot(ART.snapshotSize, { ai }), phraseRef.current.id || undefined);
   });
 
-  /** A sentence settled or changed: the scene changes right away. */
-  const changeScene = useRef(() => {
+  /** A sentence settled or changed (or, with instant drawing, the words being signed did): the scene changes now. */
+  const changeScene = useRef((opts: { live?: boolean } = {}) => {
     const id = ++sentenceSeq.current;
     const latestSentence = scene.current[scene.current.length - 1]?.text ?? '';
-    sentences.current.set(id, latestSentence);
+    sentences.current.set(id, opts.live ? `${latestSentence}…` : latestSentence);
     if (!engineRef.current) {
       captionForImage.current(id); // no art engine: no scene to wait for
       return;
     }
     const ph = { id, text: scene.current.map((s) => s.text).join(' '), scene: undefined as string | undefined, changedAt: performance.now() };
     phraseRef.current = ph;
-    refineLeft.current = engineRef.current.realtime ? ART.fal.refineFrames : 0;
+    // Words still being signed: one quick frame, no follow-up and no Gemini (they will change).
+    refineLeft.current = engineRef.current.realtime && !opts.live ? ART.fal.refineFrames : 0;
     generate.current(); // immediately, with the plain sentences
+    if (opts.live) return;
     // Gemini's richer scene (words + placements + mood) arrives a moment later as a refinement.
     const { enhance: enh, gemAuth: ga } = settingsRef.current;
     if (enh && ga) {
-      enhanceWithGemini(ga, composeInstruction(saidSoFar(), placements.current.meaningful(), summary.current.describe(), recStart.current), 600).then((s) => {
+      const ctx = settingsRef.current.context;
+      enhanceWithGemini(ga, composeInstruction(saidSoFar(), placements.current.meaningful(), summary.current.describe(), recStart.current, ctx), 600).then((s) => {
         if (phraseRef.current !== ph || !s || !liveRef.current) return; // a newer sentence arrived meanwhile
         ph.scene = s;
         refineLeft.current = engineRef.current?.realtime ? ART.fal.refineFrames : 0;
@@ -242,6 +252,8 @@ export default function App() {
   });
   /** Upsert a sentence of the live scene; true if it is new or its text changed. */
   const upsertScene = (key: string, text: string): boolean => {
+    // A settled sentence supersedes the words-being-signed entry it grew from.
+    if (key !== LIVE_KEY) scene.current = scene.current.filter((s) => s.key !== LIVE_KEY);
     const i = scene.current.findIndex((s) => s.key === key);
     if (i >= 0 && scene.current[i].text === text) return false;
     if (i >= 0) scene.current[i] = { key, text };
@@ -274,6 +286,27 @@ export default function App() {
     if (text) showCaption.current([text]);
   });
 
+  // ---- Instant drawing: redraw from the words still being signed ----------
+  const liveTimer = useRef(0);
+  const lastLiveDrawn = useRef('');
+  const lastLiveAt = useRef(-Infinity);
+  const onLiveWords = useRef((words: string) => {
+    window.clearTimeout(liveTimer.current);
+    const e = engineRef.current;
+    if (!liveRef.current || !settingsRef.current.instant || !e?.realtime) return;
+    const L = ART.fal.live;
+    if (words.split(/\s+/).filter(Boolean).length < L.minWords || words === lastLiveDrawn.current) return;
+    const wait = Math.max(L.stableMs, L.minGapMs - (performance.now() - lastLiveAt.current));
+    liveTimer.current = window.setTimeout(() => {
+      // Keep requests in reserve for whole sentences (the per-minute cap applies to both).
+      if (!liveRef.current || limiter.current.remaining() <= L.reserve) return;
+      lastLiveDrawn.current = words;
+      lastLiveAt.current = performance.now();
+      upsertScene(LIVE_KEY, words);
+      changeScene.current({ live: true });
+    }, wait);
+  });
+
   const phrases = useRef<PhraseBuffer>(null!);
   if (!phrases.current) {
     phrases.current = new PhraseBuffer(
@@ -288,9 +321,12 @@ export default function App() {
         // One-image engines (Gemini, fal fallback) change once per sentence, on its first version.
         const oneShot = engineRef.current && !engineRef.current.realtime;
         const known = scene.current.some((s) => s.key === key);
+        window.clearTimeout(liveTimer.current);
+        lastLiveDrawn.current = '';
         if (!upsertScene(key, text) || (oneShot && known)) return;
         changeScene.current();
       },
+      (words) => onLiveWords.current(words),
     );
   }
 
@@ -526,11 +562,11 @@ export default function App() {
       // Gemini composes one scene from the words, where they were placed, and the mood.
       const scene =
         enh && ga && phrase
-          ? ((await enhanceWithGemini(ga, composeInstruction(said, placed, desc, recStart.current), 600)) ?? undefined)
+          ? ((await enhanceWithGemini(ga, composeInstruction(said, placed, desc, recStart.current, settingsRef.current.context), 600)) ?? undefined)
           : undefined;
       if (cancelled) return;
       const layout = scene ? undefined : plainLayout(said, placed) || undefined;
-      const prompt = buildPrompt({ phrase, scene, style, mood: { temperature: 0, contrast: 0, texture: 0 }, session: desc, layout });
+      const prompt = buildPrompt({ phrase, scene, style, mood: { temperature: 0, contrast: 0, texture: 0 }, session: desc, layout, context: settingsRef.current.context });
       setFinalPrompt(prompt);
       const ai = aiLayer.current?.hasImage && aiRef.current ? { canvas: aiRef.current, alpha: 1 } : undefined;
       await Promise.race([e.final(prompt, p.snapshot(ART.snapshotSize, { ai }), FINAL_TAG), new Promise((r) => setTimeout(r, 60_000))]);
@@ -748,6 +784,16 @@ export default function App() {
           onForgetKey={(prov) => {
             clearKey(prov);
             setKeys(loadKeys());
+          }}
+          instant={instant}
+          onInstant={(v) => {
+            savePref('instant', v ? '1' : '0');
+            setInstant(v);
+          }}
+          context={context}
+          onContext={(c) => {
+            savePref('context', c);
+            setContext(c);
           }}
           eagerness={eagerness}
           onEagerness={(e) => {

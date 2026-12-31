@@ -11,6 +11,8 @@
  *   - `onScene(key, text)` as soon as a phrase is SETTLING (Sign-Speak status
  *                        "finalizing", before it locks) and again if its final text
  *                        differs: drives the live scene changes, a little sooner
+ *   - `onLive(text)`     after every update: the words still being signed (status
+ *                        "tentative"), for instant drawing before a sentence settles
  */
 
 import type { RecognitionResult, TranscriptSegment, TranscriptUpdate } from './signSpeakClient';
@@ -39,6 +41,7 @@ export class PhraseBuffer {
   constructor(
     private onLocked: (phrase: string, newText: string, result: RecognitionResult, span: { t0: number; t1: number } | null) => void,
     private onScene: (key: string, text: string) => void = () => {},
+    private onLive: (text: string) => void = () => {},
   ) {}
 
   private announce(key: string, text: string) {
@@ -73,6 +76,7 @@ export class PhraseBuffer {
       // Everything left for this utterance is superseded by the finals above.
       for (const k of [...this.live.keys()]) if (k.startsWith(`${u.itemId}|`)) this.live.delete(k);
     }
+    this.onLive([...this.live.values()].filter((s) => s.status === 'tentative').map((s) => s.text.trim()).join(' '));
   }
 
   /** Debug / test: pretend this phrase was just signed and finalised. */

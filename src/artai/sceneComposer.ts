@@ -44,12 +44,22 @@ export function composeInstruction(
   placed: PlacedSign[],
   mood: { mood: string; motion: string } | null,
   recStart: number,
+  context = '',
 ): string {
   const lines = [
     'A Deaf signer just signed in American Sign Language. Sign-Speak recognised the English below. ASL places ' +
       'people and things in the space around the signer; the hand placements below were measured from their body, ' +
       "from the signer's own viewpoint: their left is the scene's left, a hand held close to the body is the " +
       'foreground, an outstretched arm places a thing further back, and high placements are high up.',
+    ...(context.trim()
+      ? [
+          '',
+          `Context the signer gave beforehand (topic, setting, names): ${context.trim()}`,
+          'Like an interpreter, use it to understand what was signed: recognition can mistake one sign for a ' +
+            'similar-looking one, so where a word makes little sense in this context, read it as the likely intended ' +
+            'word. Set the scene in this context.',
+        ]
+      : []),
     '',
     'What was signed (seconds from the start):',
     ...phrases.map((ph) => `- ${ph.span ? `${sec(ph.span.t0, recStart)} to ${sec(ph.span.t1, recStart)}` : `final at ${sec(ph.lockedAt, recStart)}`}: "${ph.text}"`),

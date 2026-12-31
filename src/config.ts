@@ -113,6 +113,12 @@ export const ART = {
      * frames, each fed back the image just received, to sharpen the new scene.
      */
     refineFrames: 1,
+    /**
+     * Instant drawing: also redraw from the words still being signed (before a sentence
+     * settles) once they have held still this long, at most once per minGapMs, and only
+     * while this many requests of the per-minute cap are left for whole sentences.
+     */
+    live: { stableMs: 450, minGapMs: 1200, minWords: 2, reserve: 6 },
     /** REST image-to-image: how much the AI may depart from the painting (0 = copy, 1 = ignore). */
     strength: 0.85,
     steps: 12,

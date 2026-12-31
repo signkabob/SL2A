@@ -21,6 +21,10 @@ export interface SettingsPanelProps {
   onModel: (m: string) => void;
   eagerness: string;
   onEagerness: (e: string) => void;
+  instant: boolean;
+  onInstant: (v: boolean) => void;
+  context: string;
+  onContext: (c: string) => void;
   handsFree: boolean;
   onHandsFree: (v: boolean) => void;
   status: SemanticStatus;
@@ -159,6 +163,22 @@ export function SettingsPanel(p: SettingsPanelProps) {
         camera video (no audio). The art AI receives small snapshots of the <em>painting</em>, never the camera.
       </p>
 
+      <label className="field context">
+        <span>Context (optional)</span>
+        <textarea
+          rows={2}
+          maxLength={300}
+          value={p.context}
+          onChange={(e) => p.onContext(e.target.value)}
+          placeholder="e.g. A story about my grandmother's farm in Iowa; names: Rosa, Max"
+        />
+      </label>
+      <p className="muted small">
+        Like briefing an interpreter: the topic, setting or names you'll sign about. It helps interpret what was
+        recognised (Gemini can read a mis-recognised sign as the word that fits) and sets the scene of the painting. It is
+        sent with the prompts to the art AI; Sign-Speak's live recognition doesn't take context.
+      </p>
+
       <details open>
         <summary>1 · Sign recognition: Sign-Speak</summary>
         <p className="muted">
@@ -186,8 +206,13 @@ export function SettingsPanel(p: SettingsPanelProps) {
             <option value="patient">Careful: waits longer, corrects more</option>
           </select>
         </label>
+        <label className="check" title="Redraw from the words while you are still signing, before the sentence settles">
+          <input type="checkbox" checked={p.instant} onChange={(e) => p.onInstant(e.target.checked)} />
+          Instant drawing (fal realtime): draw from words as they're recognised
+        </label>
         <p className="muted small">
-          The picture changes as soon as a sentence starts settling, before it fully locks. Words lock in as you sign. <strong>glance</strong> is fastest (about 3 s per word) but a little less accurate;{' '}
+          With instant drawing, the picture starts changing from the first words, about a second after you sign them,
+          and is corrected when the sentence settles. Without it, the picture changes as soon as a sentence starts settling. Words lock in as you sign. <strong>glance</strong> is fastest (about 3 s per word) but a little less accurate;{' '}
           <strong>view</strong> (about 5 s) and <strong>gaze</strong> (about 6 s) are as accurate as waiting for the whole
           sentence. Turn on <strong>CC</strong> to see what was recognised.
         </p>
