@@ -48,7 +48,7 @@ Keep it handy (it is not a secret, but don't post it around).
 ## Part B: the provider keys for the demo
 
 Make **new keys just for the public demo**, so you can cap them and revoke them without touching your own:
-- **Sign-Speak:** a **secret key** (starts with `s8k_sk_`). Give it a small quota. (Not the publishable `s8k_pk_` key: the Worker uses the secret key on the server, as Sign-Speak's docs recommend.)
+- **Sign-Speak:** a **secret key** (`s8k_sk_…`) or a **publishable key** (`s8k_pk_…`), with a small quota. Both work on the Worker; a publishable key has fewer powers, so it's a fine choice. Not an admin key (`s8k_admin_…`).
 - **fal.ai:** a new key at fal.ai/dashboard/keys. Keep only a small credit balance on the account.
 - **Gemini:** a new key at aistudio.google.com/apikey. In Google Cloud, restrict it to the *Generative Language API* and set a budget alert.
 
@@ -67,7 +67,7 @@ Add each one: type the **Name** exactly as written, paste the value into **Secre
 |---|---|
 | `CLOUDFLARE_API_TOKEN` | the token from A4 |
 | `CLOUDFLARE_ACCOUNT_ID` | the Account ID from A3 |
-| `SIGN_SPEAK_SECRET_KEY` | Sign-Speak secret key (`s8k_sk_…`) |
+| `SIGN_SPEAK_SECRET_KEY` | Sign-Speak secret (`s8k_sk_…`) or publishable (`s8k_pk_…`) key |
 | `FAL_KEY` | fal key |
 | `GEMINI_API_KEY` | Gemini key |
 | `TURNSTILE_SECRET` | Turnstile **Secret Key** from A5 (optional) |

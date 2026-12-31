@@ -4,7 +4,7 @@
  * Lets visitors use SL2A without their own API keys, WITHOUT the keys ever
  * reaching a browser. The keys live here as encrypted Worker secrets:
  *
- *   SIGN_SPEAK_SECRET_KEY  s8k_sk_…  mints one-session Sign-Speak client secrets
+ *   SIGN_SPEAK_SECRET_KEY  s8k_sk_… or s8k_pk_…  mints one-session Sign-Speak client secrets
  *   FAL_KEY                          short-lived fal realtime tokens + the final painting
  *   GEMINI_API_KEY                   Gemini text (scene composer) and images
  *   TURNSTILE_SECRET       optional  Cloudflare Turnstile bot check on /session

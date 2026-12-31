@@ -69,8 +69,10 @@ jobs:
           TURNSTILE_SECRET: ${{ secrets.TURNSTILE_SECRET }}
           IP_SALT: ${{ secrets.IP_SALT }}
         run: |
+          # Sign-Speak: a secret (s8k_sk_) or publishable (s8k_pk_) key both mint client secrets;
+          # an admin key (s8k_admin_) only works on /admin endpoints.
           case "$SIGN_SPEAK_SECRET_KEY" in
-            s8k_pk_*|s8k_admin_*) echo "::error::SIGN_SPEAK_SECRET_KEY must be a secret key (s8k_sk_...)"; exit 1;;
+            s8k_admin_*) echo "::error::SIGN_SPEAK_SECRET_KEY is an admin key (s8k_admin_...). Use a secret (s8k_sk_...) or publishable (s8k_pk_...) key."; exit 1;;
           esac
           for name in SIGN_SPEAK_SECRET_KEY FAL_KEY GEMINI_API_KEY TURNSTILE_SECRET IP_SALT; do
             value="${!name}"

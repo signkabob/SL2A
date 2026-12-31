@@ -279,7 +279,7 @@ First time with Cloudflare? Follow the click-by-click guide in [docs/shared-acce
 Never paste keys into code, issues or chats. They go only into GitHub's and Cloudflare's secret stores.
 
 1. **Make separate keys for the demo**, so they can be capped and revoked on their own:
-   - **Sign-Speak:** a **secret key** (`s8k_sk_…`). It stays on the proxy and mints one-session client secrets, as the Sign-Speak docs recommend. Give it a quota grant with your admin key.
+   - **Sign-Speak:** a **secret key** (`s8k_sk_…`) or a **publishable key** (`s8k_pk_…`), with a quota. It stays on the proxy and mints one-session client secrets, as the Sign-Speak docs recommend. Not an admin key.
    - **fal.ai:** a new key at [fal.ai/dashboard/keys](https://fal.ai/dashboard/keys). Keep only a small credit balance and use any spending limit fal offers.
    - **Gemini:** a key in its own Google Cloud project. Restrict it to the *Generative Language API*, set a budget alert, and lower the per-day request quota.
 2. **Cloudflare:** create a free account. Open **Workers & Pages** once and choose your `workers.dev` subdomain. Under *My Profile → API Tokens*, create a token from the **Edit Cloudflare Workers** template, and note your **Account ID** (on the Workers & Pages overview).
