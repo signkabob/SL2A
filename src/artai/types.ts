@@ -49,6 +49,10 @@ export class RateLimiter {
     this.times.push(now);
     return true;
   }
+  /** Room for one request someone asked for by hand: the cap is there for the automatic ones. */
+  makeRoom(): void {
+    if (this.remaining() <= 0) this.times.shift();
+  }
   /** Requests made since `t` (performance.now() ms, at most a minute ago). */
   since(t: number): number {
     return this.times.filter((x) => x >= t).length;

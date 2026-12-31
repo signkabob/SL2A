@@ -24,7 +24,7 @@ import { drawable, stillSaid } from './semantic/words';
 import { SessionSummary, type SessionDescription } from './tracking/sessionSummary';
 import { PlacementTracker, describeLabel } from './tracking/placement';
 import { SHARED_PROXY_URL, authId, fetchSharedAvailability, prepareTicket, requestTicket, type Auth, type SharedAvailability } from './semantic/shared';
-import { composeInstruction, plainLayout, type SignedPhrase } from './artai/sceneComposer';
+import { composeInstruction, plainLayout, type PlacedSign, type SignedPhrase } from './artai/sceneComposer';
 import { computeMood } from './render/palette';
 import { Caption } from './ui/Caption';
 import { ArtRecorder, drawCaption, videoType } from './render/artRecorder';
@@ -135,6 +135,12 @@ export default function App() {
   const [remaining, setRemaining] = useState(0);
   /** After a recording: waiting for the last words, then painting the final image. */
   const [finalizing, setFinalizing] = useState(false);
+  /** The final painting being made is another version ("Paint again"), not the end of a recording. */
+  const [again, setAgain] = useState(false);
+  /** What was signed in the last recording, how and where: all that "Paint again" needs. */
+  const [story, setStory] = useState<{ said: SignedPhrase[]; placed: PlacedSign[]; desc: SessionDescription | null; recStart: number } | null>(null);
+  /** Shared access: when the current ticket was issued, and how many final paintings it paid for. */
+  const ticketUse = useRef({ at: 0, paintings: 0 });
   /** Facial mood + hand movement of the last recording, in words (shown in Debug). */
   const [lastSummary, setLastSummary] = useState<SessionDescription | null>(null);
   const lastSummaryRef = useRef(lastSummary);
@@ -609,13 +615,18 @@ export default function App() {
       const r = await requestTicket();
       startingRef.current = false;
       setStarting(false);
-      if ('ticket' in r) t = r.ticket;
+      if ('ticket' in r) {
+        t = r.ticket;
+        ticketUse.current = { at: Date.now(), paintings: 0 };
+      }
       else if (ticketRequired.current()) {
         showNotice.current(r.error);
         return;
       }
     }
     setTicket(t);
+    setAgain(false);
+    setStory(null);
     summary.current.reset();
     placements.current.reset();
     recStart.current = performance.now();
@@ -634,6 +645,33 @@ export default function App() {
     clockOn.current = false;
     heard.current = false;
     setLiveUntil(Infinity); // the clock starts once Sign-Speak is ready (beginClock)
+  }, []);
+
+  /** The last final painting arrived; and the art AI's last error, if it did not. */
+  const finalArrived = useRef(false);
+  const artError = useRef('');
+  /** Another final painting from the same words (in the style and context chosen now), without signing again. */
+  const paintAgain = useCallback(async () => {
+    if (liveRef.current || startingRef.current) return;
+    setSheet(null);
+    // Shared access: the recording's ticket pays for a few more paintings while it is valid (5 minutes).
+    const u = ticketUse.current;
+    if (needsTicket.current() && (Date.now() - u.at > 230_000 || u.paintings >= 4)) {
+      startingRef.current = true;
+      setStarting(true);
+      const r = await requestTicket();
+      startingRef.current = false;
+      setStarting(false);
+      if ('ticket' in r) {
+        ticketUse.current = { at: Date.now(), paintings: 0 };
+        setTicket(r.ticket);
+      } else if (ticketRequired.current()) {
+        showNotice.current(r.error);
+        return;
+      }
+    }
+    setAgain(true);
+    setFinalizing(true);
   }, []);
 
   /** The recording's clock is running: Sign-Speak is ready (or there is no sign recognition to wait for). */
@@ -662,22 +700,29 @@ export default function App() {
   useEffect(() => {
     if (!finalizing) return;
     let cancelled = false;
-    recorder.current?.pause(); // the wait for the final painting isn't filmed
-    cancelLiveWords.current();
-    const desc = summary.current.describe();
+    const old = again ? story : null;
+    if (!old) {
+      recorder.current?.pause(); // the wait for the final painting isn't filmed
+      cancelLiveWords.current();
+      placements.current.finish();
+    }
+    const desc = old ? old.desc : summary.current.describe();
     setLastSummary(desc);
-    placements.current.finish();
-    const placed = placements.current.meaningful();
-    setLastPlacements(placed.map(({ p, l }) => `${((p.t - recStart.current) / 1000).toFixed(1)}s ${p.hand}: ${describeLabel(l)}`));
+    const placed = old ? old.placed : placements.current.meaningful();
+    const start = old ? old.recStart : recStart.current;
+    finalArrived.current = false;
+    artError.current = '';
+    setLastPlacements(placed.map(({ p, l }) => `${((p.t - start) / 1000).toFixed(1)}s ${p.hand}: ${describeLabel(l)}`));
     const run = async () => {
       // Resolves as soon as the last words are in (this pause lets the client's stop() run first).
       await sleep(50);
-      await lastWords.current;
+      if (!old) await lastWords.current;
       const e = engineRef.current;
       const p = painter.current;
       if (cancelled || !e || !p) return;
-      const said = phrases.current.settled();
+      const said = old ? old.said : phrases.current.settled();
       const phrase = said.map((s) => s.text).join(' ').trim();
+      if (phrase && !old) setStory({ said, placed, desc, recStart: start });
       if (!phrase && ssAuthRef.current) {
         // Nothing to paint: keep the picture as it is instead of making an abstract one.
         if (heard.current) showNotice.current('No signs were recognized this time. Wait for "Start signing now", and keep your hands and face in view.');
@@ -687,7 +732,7 @@ export default function App() {
       // Gemini composes one scene from the words, where they were placed, and the mood.
       const scene =
         enh && ga && phrase
-          ? ((await enhanceWithGemini(ga, composeInstruction(said, placed, desc, recStart.current, settingsRef.current.context), 1000)) ?? undefined)
+          ? ((await enhanceWithGemini(ga, composeInstruction(said, placed, desc, start, settingsRef.current.context), 1000)) ?? undefined)
           : undefined;
       if (cancelled) return;
       const layout = scene ? undefined : plainLayout(said, placed) || undefined;
@@ -695,7 +740,13 @@ export default function App() {
       setFinalPrompt(prompt);
       const last = pictureSoFar.current();
       const ai = last && { ...last, alpha: 1 };
+      if (old) limiter.current.makeRoom();
+      ticketUse.current.paintings++;
       await Promise.race([e.final(prompt, p.snapshot(ART.snapshotSize, { ai }), FINAL_TAG, p.width / p.height), new Promise((r) => setTimeout(r, 60_000))]);
+      if (!cancelled && !finalArrived.current) {
+        ticketUse.current.at = 0; // its ticket may be used up: the next try gets a new one
+        showNotice.current(`The final painting couldn't be made${artError.current ? ` (${artError.current})` : ''}. Try "Paint again".`);
+      }
     };
     run()
       .catch((err) => console.warn('[final painting]', err))
@@ -770,7 +821,10 @@ export default function App() {
     const cb = {
       onImage: (url: string, realtime: boolean, tag?: number) => {
         const shown = aiLayer.current?.show(url, realtime ? ART.crossfadeMs.realtime : ART.crossfadeMs.single);
-        if (tag === FINAL_TAG && shown) finalShown.current = shown;
+        if (tag === FINAL_TAG && shown) {
+          finalShown.current = shown;
+          finalArrived.current = true;
+        }
         else void shown?.then(() => liveRef.current && recorder.current?.roll()); // film from the first picture on
         captionForImage.current(tag);
         // Realtime: a follow-up frame (fed back the image just received) sharpens the new scene.
@@ -780,10 +834,13 @@ export default function App() {
           window.setTimeout(() => tag === phraseRef.current.id && liveRef.current && generate.current(), 30);
         }
       },
-      onStatus: setArtStatus,
+      onStatus: (s: ArtStatus) => {
+        if (s.kind === 'error') artError.current = s.message;
+        setArtStatus(s);
+      },
     };
     const e: ArtEngine =
-      engine === 'fal' ? new FalEngine(auth!, limiter.current, cb) : engine === 'gemini' ? new GeminiEngine(auth!, limiter.current, cb) : new MockEngine(cb);
+      engine === 'fal' ? new FalEngine(auth!, limiter.current, cb, again) : engine === 'gemini' ? new GeminiEngine(auth!, limiter.current, cb) : new MockEngine(cb);
     engineRef.current = e;
     return () => {
       e.close();
@@ -822,6 +879,8 @@ export default function App() {
     const t = window.setTimeout(() => setLongWait(true), 8000);
     return () => window.clearTimeout(t);
   }, [semStatus.kind]);
+  // (Not while the video is still filming the final painting: the next one would be in it.)
+  const canPaintAgain = phase.kind === 'running' && !!story && !live && !finalizing && !starting && video !== 'making' && engine !== 'off';
   const status = statusText(semStatus, artStatus, longWait) ?? (cue && live ? { text: 'Start signing now' } : null);
 
   useEffect(() => {
@@ -872,7 +931,12 @@ export default function App() {
         </div>
       )}
 
-      {phase.kind === 'running' && caption && <Caption {...captionText} />}
+      {phase.kind === 'running' && caption && <Caption {...captionText} raised={canPaintAgain} />}
+      {canPaintAgain && (
+        <button className="paint-again" onClick={paintAgain} title="A new picture from the same words. Pick another art style first if you like.">
+          Paint again
+        </button>
+      )}
       {phase.kind === 'running' && status && (
         <div className={`status-pill ${status.error ? 'err' : ''}`} role="status">
           {status.text}
@@ -885,6 +949,7 @@ export default function App() {
           sheet={sheet}
           onSheet={setSheet}
           finalizing={finalizing}
+          again={again}
           starting={starting}
           live={live}
           remaining={remaining}

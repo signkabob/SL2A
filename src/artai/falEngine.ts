@@ -82,6 +82,8 @@ export class FalEngine implements ArtEngine {
     private auth: Auth,
     private limiter: RateLimiter,
     private cb: ArtCallbacks,
+    /** "Paint again": only a final painting is wanted, so no realtime connection is opened. */
+    finalOnly = false,
   ) {
     cb.onStatus({ kind: 'working' });
     this.ready = loadFal(auth);
@@ -89,6 +91,7 @@ export class FalEngine implements ArtEngine {
       .then((client) => {
         if (this.closed) return;
         this.client = client;
+        if (finalOnly) return;
         this.connect();
         cb.onStatus({ kind: 'ready', note: 'realtime' });
       })

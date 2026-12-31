@@ -11,6 +11,8 @@ export interface ControlBarProps {
   onSheet: (s: Sheet) => void;
   /** The final painting of the last recording is being made. */
   finalizing: boolean;
+  /** …and it is another version, asked for with "Paint again". */
+  again: boolean;
   /** Getting a shared-access ticket. */
   starting: boolean;
   /** A recording is running. */
@@ -47,7 +49,7 @@ export function ControlBar(p: ControlBarProps) {
         {p.live
           ? `■ Stop ${Math.floor(p.remaining / 60)}:${String(p.remaining % 60).padStart(2, '0')}`
           : p.finalizing
-            ? 'Painting final…'
+            ? p.again ? 'Painting again…' : 'Painting final…'
             : p.starting
               ? 'Connecting…'
               : <><span className="rec">●</span> Start video</>}

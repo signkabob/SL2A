@@ -1,0 +1,55 @@
+# Sets how many people can record at the same time (Sign-Speak's live real-time sessions
+# per account; 2 by default). Run it by hand: Actions -> this workflow -> Run workflow.
+#
+# Needs the repository secret SIGN_SPEAK_ADMIN_KEY (s8k_admin_...). Only this workflow uses
+# it, and it can be deleted again afterwards: the limit stays.
+# https://docs.sign-speak.com/guides/realtime#limits-and-the-waiting-room
+name: Set Sign-Speak live limit
+
+on:
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: People recording at the same time
+        required: true
+        default: '10'
+
+permissions: {}
+
+jobs:
+  set-limit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Set the limit
+        env:
+          ADMIN_KEY: ${{ secrets.SIGN_SPEAK_ADMIN_KEY }}
+          LIMIT: ${{ inputs.limit }}
+          API: https://api.sign-speak.com/v1
+        run: |
+          case "$ADMIN_KEY" in
+            '') echo "::error::Add the repository secret SIGN_SPEAK_ADMIN_KEY first (Settings, Secrets and variables, Actions)."; exit 1;;
+            s8k_admin_*) ;;
+            *) echo "::error::SIGN_SPEAK_ADMIN_KEY is not an admin key. It must start with s8k_admin_."; exit 1;;
+          esac
+          [[ "$LIMIT" =~ ^[1-9][0-9]{0,2}$ ]] || { echo "::error::The limit must be a whole number from 1 to 999."; exit 1; }
+
+          # call METHOD [JSON]: the answer goes to answer.json; stops with Sign-Speak's message on an error.
+          call() {
+            local code
+            code=$(curl -sS -o answer.json -w '%{http_code}' -X "$1" "$API/admin/realtime_limits" \
+              -H "Authorization: Bearer $ADMIN_KEY" -H 'Content-Type: application/json' ${2:+-d "$2"})
+            if [ "$code" != 200 ]; then
+              echo "::error::Sign-Speak answered HTTP $code: $(jq -r '.error.message // "no message"' answer.json 2>/dev/null)"
+              exit 1
+            fi
+          }
+          call GET
+          now=$(jq -r .max_realtime_sessions answer.json)
+          cap=$(jq -r .max_realtime_sessions_cap answer.json)
+          echo "Now: $now at the same time. The most Sign-Speak allows on this account: $cap."
+          if [ "$LIMIT" -gt "$cap" ]; then
+            echo "::warning::Sign-Speak allows at most $cap on this account, so it was set to $cap, not $LIMIT. For more, write to contact-us@sign-speak.com."
+            LIMIT=$cap
+          fi
+          call PATCH "{\"max_realtime_sessions\": $LIMIT}"
+          echo "::notice::Done: $(jq -r .max_realtime_sessions answer.json) people can record at the same time."

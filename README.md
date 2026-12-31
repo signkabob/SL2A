@@ -185,6 +185,7 @@ One row at the bottom: **Style**, **Start**, **Save**, **Settings**. Each opens 
 | **Style** | A grid of pictures, one per art style (see below) |
 | **● Start video** | Connects to Sign-Speak, which takes a few seconds, then says **Start signing now**: the clock starts there, and anything signed before is not seen. A recording is **at most 60 seconds** (press **■ Stop** to end early). Sign-Speak recognition, the art AI and MediaPipe tracking run only during a recording. When it ends, the app waits for the last words and makes **one final painting** from the whole transcript plus your facial mood and hand movement (*Painting final…*), or none if no signs were recognised. Between recordings nothing is sent or charged |
 | **Save → Save picture** | The art as it is now, as a PNG |
+| **Paint again** | Appears above the bar after the final painting: makes another one from the same words, without signing again. Pick another art style first to repaint in that style. The saved video keeps the first version. With shared access, one recording covers up to 4 final paintings within about 4 minutes; after that, painting again counts as another recording. |
 | **Save → Save video** | The last recording's art, changing as you signed, with captions (if on) and ending on the final painting. MP4 where the browser can record it, otherwise WebM; no sound. It starts at the first picture and leaves out the wait for the final painting. It is made and kept on your device until you save it, and the next recording replaces it |
 | **Settings → Context** | What you will sign about (see *Context* below) |
 | **Settings → Captions** | On by default. One sentence at a time, shown when the art changes to that sentence's scene. After a recording only the last sentence stays |
@@ -293,6 +294,7 @@ browser ── ticket ──► proxy ── Gemini key ──► Gemini       s
 - **Bot check:** Cloudflare Turnstile, invisible unless Cloudflare is unsure (optional but recommended).
 - **Per recording:** a ticket allows 2 Sign-Speak sessions, 3 fal realtime tokens, 6 fal images and 16 Gemini calls, and expires after 5 minutes.
 - **Per visitor:** 60 recordings an hour, counted by a hash of the IP address (`RECORDINGS_PER_HOUR`). **Overall:** 150 recordings a day (`RECORDINGS_PER_DAY`).
+- **At the same time:** Sign-Speak allows 2 live recordings per account by default; more people wait in line. To raise it, add your Sign-Speak admin key as the repository secret `SIGN_SPEAK_ADMIN_KEY` and run *Actions → Set Sign-Speak live limit* (10 by default, or as many as Sign-Speak allows on the account). Then delete the secret: the limit stays.
 - **Only what the app uses:** Sign-Speak requests are rebuilt to recognition only (no avatar, 120-second secrets, known models); fal and Gemini requests are limited to the app's models.
 - **Spending caps at the providers** are the real worst-case guarantee: set them too (below).
 
