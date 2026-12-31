@@ -274,6 +274,8 @@ The proxy stores only hashed IP addresses with recent ticket times, a daily coun
 
 ### Setting it up (about 15 minutes, once)
 
+First time with Cloudflare? Follow the click-by-click guide in [docs/shared-access-setup.md](docs/shared-access-setup.md). The short version:
+
 Never paste keys into code, issues or chats. They go only into GitHub's and Cloudflare's secret stores.
 
 1. **Make separate keys for the demo**, so they can be capped and revoked on their own:

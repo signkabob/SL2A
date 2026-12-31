@@ -67,7 +67,9 @@ export default {
       new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', ...cors, ...extra } });
 
     if (request.method === 'OPTIONS') return new Response(null, { status: okOrigin ? 204 : 403, headers: cors });
-    if (!okOrigin) return json({ error: 'origin not allowed' }, 403);
+    // /health is safe to open in a browser tab (no Origin): it only says which providers are on.
+    const health = url.pathname === '/health' && request.method === 'GET';
+    if (!okOrigin && !health) return json({ error: 'origin not allowed' }, 403);
 
     const limiter = env.LIMITER.get(env.LIMITER.idFromName('global'));
     const up = upstream(env);
@@ -85,7 +87,7 @@ export default {
 
     try {
       // ---- What is offered -------------------------------------------------
-      if (url.pathname === '/health' && request.method === 'GET') {
+      if (health) {
         return json({
           signspeak: !!env.SIGN_SPEAK_SECRET_KEY,
           fal: !!env.FAL_KEY,
