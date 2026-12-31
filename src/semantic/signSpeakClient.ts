@@ -137,6 +137,11 @@ export class SignSpeakClient {
   /** stop() was called and we are waiting for the last slr.transcript.done. */
   private closing: number | null = null;
   private manualTimer: number | null = null;
+  /** item_id of the newest utterance: its slr.transcript.done carries the last words. */
+  private lastItem: string | null = null;
+  private resolveClosed!: () => void;
+  /** Resolves once this session is over (last words received, timed out, or failed). */
+  private readonly closed = new Promise<void>((r) => (this.resolveClosed = r));
 
   constructor(private opts: SignSpeakOptions) {}
 
@@ -345,7 +350,8 @@ export class SignSpeakClient {
       case 'slr.started':
         this.utteranceOpen = true;
         this.lastUtteranceStart = performance.now();
-        if (ev.item_id) this.utteranceStarts.set(String(ev.item_id), this.lastUtteranceStart);
+        this.lastItem = ev.item_id ? String(ev.item_id) : null;
+        if (this.lastItem) this.utteranceStarts.set(this.lastItem, this.lastUtteranceStart);
         break;
       case 'slr.stopped':
         this.utteranceOpen = false;
@@ -378,7 +384,8 @@ export class SignSpeakClient {
         const itemId = String(ev.item_id ?? '');
         const utteranceStart = this.utteranceStarts.get(itemId) ?? this.lastUtteranceStart;
         this.opts.onTranscript({ itemId, segments, done, confidence: ev.confidence ?? null, utteranceStart });
-        if (done && this.closing !== null) this.finishStop(); // the last words are in: hang up
+        // The last words are in: hang up. (An earlier utterance's result can still be on its way.)
+        if (done && this.closing !== null && (!this.lastItem || itemId === this.lastItem)) this.finishStop();
         break;
       }
       case 'error': {
@@ -411,17 +418,18 @@ export class SignSpeakClient {
 
   /**
    * Step 5: hang up. If an utterance is open, first send slr.stop and wait (up to
-   * 4 s) for its slr.transcript.done, so the words signed just before the session
-   * ends are not lost.
+   * SIGN_SPEAK.lastWordsMs) for its slr.transcript.done, so the words signed just
+   * before the session ends are not lost. Resolves as soon as they are in.
    */
-  stop(): void {
-    if (this.stopped || this.closing !== null) return;
+  stop(): Promise<void> {
+    if (this.stopped || this.closing !== null) return this.closed;
     if (this.utteranceOpen && this.events?.readyState === 'open') {
       this.send({ type: 'slr.stop' });
-      this.closing = window.setTimeout(() => this.finishStop(), 4000);
-      return;
+      this.closing = window.setTimeout(() => this.finishStop(), SIGN_SPEAK.lastWordsMs);
+      return this.closed;
     }
     this.finishStop();
+    return this.closed;
   }
 
   private finishStop() {
@@ -434,6 +442,7 @@ export class SignSpeakClient {
 
   private teardown() {
     this.stopped = true;
+    this.resolveClosed();
     if (this.manualTimer !== null) window.clearInterval(this.manualTimer);
     if (this.callUrl && this.clientSecret) {
       fetch(this.callUrl, { method: 'DELETE', headers: { Authorization: `Bearer ${this.clientSecret}` } }).catch(() => {});

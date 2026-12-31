@@ -227,9 +227,9 @@ export function SettingsPanel(p: SettingsPanelProps) {
           </select>
         </label>
         <p className="muted small">
-          Words lock in as you sign. <strong>glance</strong> is fastest (about 3 s per word) but a little less accurate;{' '}
-          <strong>view</strong> (about 5 s) and <strong>gaze</strong> (about 6 s) are as accurate as waiting for the whole
-          sentence.
+          Words lock in as you sign. <strong>view</strong> (the default, about 5 s per word) and <strong>gaze</strong> (about
+          6 s) are as accurate as waiting for the whole sentence; <strong>glance</strong> is fastest (about 3 s) but a little
+          less accurate. Instant drawing starts before that, whichever you pick.
         </p>
         <label className="check" title="Sign Activity Detection starts and stops recognition automatically (preview feature)">
           <input type="checkbox" checked={p.handsFree} onChange={(e) => p.onHandsFree(e.target.checked)} />

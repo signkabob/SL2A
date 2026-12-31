@@ -74,7 +74,11 @@ export const SIGN_SPEAK = {
   apiBase: 'https://api.sign-speak.com/v1',
   /** Final-text models. Continuous mode and hands-free need glance or higher. */
   models: ['iris.5.glance', 'iris.5.view', 'iris.5.gaze'] as const,
-  defaultModel: 'iris.5.glance',
+  /**
+   * view keeps its accuracy when words lock during signing (-0.1% against -4.1% for glance).
+   * It locks about 2 s later, but the picture follows the faster interim words meanwhile.
+   */
+  defaultModel: 'iris.5.view',
   /** Fast model for interim (not-yet-locked) words. */
   interimModel: 'iris.5.glimpse',
   interimRateHz: 3,
@@ -88,6 +92,8 @@ export const SIGN_SPEAK = {
   sendHeight: 480,
   /** Without hands-free mode, restart the utterance this often to keep it bounded. */
   manualUtteranceMs: 45_000,
+  /** After Stop, wait at most this long for the last words (usually about 2 s). */
+  lastWordsMs: 6000,
 };
 
 /** Art AI (fal.ai / Gemini) settings. Model ids are editable in the settings panel. */
@@ -104,9 +110,9 @@ export const ART = {
     /** Used over the queue API when realtime is unavailable (returns an image URL). */
     restEndpoint: 'fal-ai/flux/dev/image-to-image',
     /**
-     * Realtime frames are sent when the scene changes (a sentence settles, or Gemini's
-     * composed scene arrives), not continuously. Each change gets this many follow-up
-     * frames, each fed back the image just received, to sharpen the new scene.
+     * Realtime frames are sent when the scene changes, not continuously: two per sentence.
+     * The first goes out as the sentence settles. The second is Gemini's composed scene or,
+     * without Gemini, this many follow-up frames, each fed back the image just received.
      */
     refineFrames: 1,
     /**
@@ -125,6 +131,8 @@ export const ART = {
     textModels: ['gemini-3.5-flash-lite', 'gemini-2.5-flash-lite'],
     minIntervalMs: 6000,
   },
+  /** Earlier sentences named in a live prompt: about this many words, newest first (the final painting uses all). */
+  earlierWords: 30,
   /** Snapshot of the painting sent as the init image (longest side, px). */
   snapshotSize: 512,
   /** Hard cap on image requests per minute, as a cost guard (UI-adjustable). */

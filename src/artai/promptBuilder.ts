@@ -6,10 +6,13 @@
 import { STYLE_PRESETS, type Mood, type StyleId } from '../render/palette';
 
 export interface PromptInput {
+  /** What to paint: the newest sentence during a recording, the whole transcript at the end. */
   phrase: string;
+  /** During a recording: the sentences before it, which stay in the picture around it. */
+  earlier?: string;
   style: StyleId;
   mood: Mood;
-  /** Optional richer scene description from the Gemini prompt enhancer. */
+  /** Scene composed by Gemini. It already covers the mood, movement, layout and context, so those are not repeated. */
   scene?: string;
   /** End of a recording: the signer's facial mood and hand movement, in words. */
   session?: { mood: string; motion: string } | null;
@@ -25,40 +28,51 @@ export interface PromptInput {
  * of painting what was signed. The previous picture is described as a loose guide only.
  */
 export function buildPrompt(p: PromptInput): string {
-  const phrase = p.phrase.trim().replace(/[.!?]+$/, '');
+  const clean = (s?: string) => (s ?? '').trim().replace(/[.!?]+$/, '');
+  const phrase = clean(p.phrase);
+  const scene = p.scene?.trim();
   const style = STYLE_PRESETS[p.style];
-  const mood: string[] = [];
-  if (p.mood.temperature > 0.3) mood.push('warm golden palette');
-  else if (p.mood.temperature < -0.3) mood.push('cool blue and violet palette');
-  if (p.mood.texture > 0.5) mood.push('energetic, turbulent');
-  if (p.mood.contrast > 0.5) mood.push('dramatic lighting');
-  const session: string[] = [];
-  if (p.layout) session.push(`layout, as placed by the signer: ${p.layout}`);
-  if (p.session?.mood) session.push(`emotional tone from the signer's face: ${p.session.mood}`);
-  if (p.session?.motion) session.push(`energy and form from the signer's hands: ${p.session.motion}`);
-  const tail = [...session, ...mood, style.finish, 'no text, no letters, no words, no watermark'].join(', ');
+  const tone: string[] = [];
+  if (!scene) {
+    if (p.layout) tone.push(`layout, as placed by the signer: ${p.layout}`);
+    if (p.session?.mood || p.session?.motion) {
+      if (p.session.mood) tone.push(`mood: ${p.session.mood}`);
+      if (p.session.motion) tone.push(`energy and form: ${p.session.motion}`);
+    } else {
+      // Nothing measured over the recording yet: the current expression.
+      if (p.mood.temperature > 0.3) tone.push('warm golden palette');
+      else if (p.mood.temperature < -0.3) tone.push('cool blue and violet palette');
+      if (p.mood.texture > 0.5) tone.push('energetic, turbulent');
+      if (p.mood.contrast > 0.5) tone.push('dramatic lighting');
+    }
+  }
+  const tail = [...tone, style.finish, 'no text, no letters, no words, no watermark'].join(', ');
 
-  if (!p.scene?.trim() && !phrase) {
+  if (!scene && !phrase) {
     // Nothing signed yet.
     return `${style.prompt} of an abstract gestural composition of flowing motion, ${tail}`;
   }
-  const subject = p.scene?.trim() || `the scene this describes, shown literally: ${phrase}`;
-  // Gemini's scene already took the context into account; otherwise name it as the setting.
-  const context = !p.scene?.trim() && p.context?.trim() ? ` Setting and context: ${p.context.trim().replace(/[.!?]+$/, '')}.` : '';
+  const subject = clean(scene) || `the scene this describes, shown literally: ${phrase}`;
+  const earlier = !scene && clean(p.earlier) ? ` Around it, still in the scene: ${clean(p.earlier)}.` : '';
+  const context = !scene && clean(p.context) ? ` Setting and context: ${clean(p.context)}.` : '';
   return (
-    `${style.prompt} clearly depicting ${subject}.${context} ` +
-    'Concrete, recognizable figurative subjects in a complete scene; the existing marks are only a loose guide for colour and layout. ' +
+    `${style.prompt} clearly depicting ${subject}.${earlier}${context} ` +
+    'Concrete, recognizable subjects; the existing picture is only a loose guide for colour and layout. ' +
     tail
   );
 }
 
-/** Instruction for the optional Gemini text model that rewrites a signed phrase into a scene. */
-export function enhancerInstruction(phrase: string): string {
-  return (
-    'You turn short phrases recognised from American Sign Language (English sentences, sometimes in gloss form ' +
-    'such as "ME LOVE OCEAN") into a single vivid visual scene for a painter. Name the concrete people, animals, ' +
-    'objects and places to paint. Reply with ONE line of at most 30 words: only imagery, colours and motion; ' +
-    'no quotes, no lettering, no explanations.' +
-    `\nPhrase: ${phrase}`
-  );
+/**
+ * The newest sentences that fit in about `maxWords` words, in signing order (at least
+ * one). Naming everything ever signed in each live prompt blurs the picture.
+ */
+export function recentSentences(sentences: string[], maxWords: number): string {
+  const out: string[] = [];
+  let words = 0;
+  for (let i = sentences.length - 1; i >= 0; i--) {
+    words += sentences[i].split(/\s+/).filter(Boolean).length;
+    if (out.length && words > maxWords) break;
+    out.unshift(sentences[i]);
+  }
+  return out.join(' ');
 }

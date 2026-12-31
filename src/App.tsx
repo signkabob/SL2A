@@ -17,7 +17,7 @@ import { AiLayer } from './artai/aiLayer';
 import { FalEngine } from './artai/falEngine';
 import { enhanceWithGemini, GeminiEngine } from './artai/geminiEngine';
 import { MockEngine } from './artai/mockEngine';
-import { buildPrompt } from './artai/promptBuilder';
+import { buildPrompt, recentSentences } from './artai/promptBuilder';
 import { RateLimiter, type ArtEngine, type ArtStatus, type EngineId } from './artai/types';
 import { lastSentence, PhraseBuffer } from './semantic/phraseBuffer';
 import { SessionSummary, type SessionDescription } from './tracking/sessionSummary';
@@ -84,8 +84,10 @@ export default function App() {
   /** Where signs were placed in signing space during the current recording. */
   const placements = useRef(new PlacementTracker());
   const recStart = useRef(0);
+  /** Resolves when Sign-Speak has sent the last words of the stopped recording. */
+  const lastWords = useRef<Promise<void>>(Promise.resolve());
   /** Current locked phrase and (optional) enhanced scene, read by the frame loop. */
-  const phraseRef = useRef({ id: 0, text: '', scene: '' as string | undefined, changedAt: -Infinity });
+  const phraseRef = useRef({ id: 0, text: '', earlier: '', scene: '' as string | undefined, changedAt: -Infinity });
   /** The newest sentence of each scene by id: art requests carry the id, and its caption shows when its scene arrives. */
   const sentences = useRef(new Map<number, string>());
   const sentenceSeq = useRef(0);
@@ -203,15 +205,16 @@ export default function App() {
   };
 
   /**
-   * Prompt for the live scene: all sentences so far (or Gemini's composed scene),
-   * plus what MediaPipe has seen so far: facial mood and hand movement over the
-   * recording, where things were placed, and the current expression.
+   * Prompt for the live scene: Gemini's composed scene, or else the newest sentence
+   * with the ones just before it, plus what MediaPipe has seen so far (facial mood
+   * and hand movement over the recording, and where things were placed).
    */
   const currentPrompt = useRef(() => {
     const ph = phraseRef.current;
     const placed = placements.current.meaningful();
     return buildPrompt({
       phrase: ph.text,
+      earlier: ph.earlier,
       scene: ph.scene,
       style: settingsRef.current.preset,
       mood: latest.current ? computeMood(latest.current.face, modulator.current.state) : { temperature: 0, contrast: 0, texture: 0 },
@@ -247,23 +250,30 @@ export default function App() {
       captionForImage.current(id); // no art engine: no scene to wait for
       return;
     }
-    const ph = { id, text: [...settled, words].filter(Boolean).join(' '), scene: undefined as string | undefined, changedAt: performance.now() };
+    const said = [...settled, words].filter(Boolean);
+    const ph = {
+      id,
+      text: said[said.length - 1] ?? '',
+      earlier: recentSentences(said.slice(0, -1), ART.earlierWords),
+      scene: undefined as string | undefined,
+      changedAt: performance.now(),
+    };
     phraseRef.current = ph;
-    // Words still being signed: one quick frame, no follow-up and no Gemini (they will change).
-    refineLeft.current = engineRef.current.realtime && !opts.live ? ART.fal.refineFrames : 0;
+    const realtime = engineRef.current.realtime;
+    const { enhance: enh, gemAuth: ga, context: ctx } = settingsRef.current;
+    const composing = !opts.live && enh && !!ga;
+    // Two frames per sentence: this one, then Gemini's scene, or a follow-up frame without Gemini.
+    // Words still being signed get one quick frame only (they will change).
+    refineLeft.current = realtime && !opts.live && !composing ? ART.fal.refineFrames : 0;
     generate.current(); // immediately, with the plain sentences
-    if (opts.live) return;
-    // Gemini's richer scene (words + placements + mood) arrives a moment later as a refinement.
-    const { enhance: enh, gemAuth: ga } = settingsRef.current;
-    if (enh && ga) {
-      const ctx = settingsRef.current.context;
-      enhanceWithGemini(ga, composeInstruction(saidSoFar(), placements.current.meaningful(), summary.current.describe(), recStart.current, ctx), 600).then((s) => {
-        if (phraseRef.current !== ph || !s || !liveRef.current) return; // a newer sentence arrived meanwhile
-        ph.scene = s;
-        refineLeft.current = engineRef.current?.realtime ? ART.fal.refineFrames : 0;
-        generate.current();
-      });
-    }
+    if (!composing || !ga) return;
+    // Gemini's richer scene (words + placements + mood) arrives a moment later as the second frame.
+    enhanceWithGemini(ga, composeInstruction(saidSoFar(), placements.current.meaningful(), summary.current.describe(), recStart.current, ctx, true), 600).then((s) => {
+      if (phraseRef.current !== ph || !liveRef.current) return; // a newer sentence arrived meanwhile
+      if (!s && !realtime) return;
+      ph.scene = s ?? undefined; // no scene (Gemini failed): the follow-up frame instead
+      generate.current();
+    });
   });
   // ---- Captions: one sentence at a time, shown when the art changes scene ----
   const captionTimer = useRef(0);
@@ -580,7 +590,7 @@ export default function App() {
     placements.current.reset();
     recStart.current = performance.now();
     phrases.current.clear();
-    phraseRef.current = { id: 0, text: '', scene: undefined, changedAt: -Infinity };
+    phraseRef.current = { id: 0, text: '', earlier: '', scene: undefined, changedAt: -Infinity };
     sentences.current.clear();
     captionShown.current = 0;
     scene.current = { settled: [], live: '' };
@@ -603,9 +613,10 @@ export default function App() {
     placements.current.finish();
     const placed = placements.current.meaningful();
     setLastPlacements(placed.map(({ p, l }) => `${((p.t - recStart.current) / 1000).toFixed(1)}s ${p.hand}: ${describeLabel(l)}`));
-    const wait = ssAuthRef.current ? 4500 : 300; // SignSpeakClient.stop() waits up to 4 s for slr.transcript.done
     const run = async () => {
-      await new Promise((r) => setTimeout(r, wait));
+      // Resolves as soon as the last words are in (this pause lets the client's stop() run first).
+      await sleep(50);
+      await lastWords.current;
       const e = engineRef.current;
       const p = painter.current;
       if (cancelled || !e || !p) return;
@@ -666,7 +677,9 @@ export default function App() {
     });
     setSsLog([]);
     client.start();
-    return () => client.stop();
+    return () => {
+      lastWords.current = client.stop();
+    };
   }, [live, authId(ssAuth), model, handsFree, eagerness]);
 
   // ---- Art engine ----------------------------------------------------------
@@ -693,7 +706,8 @@ export default function App() {
         // Realtime: a follow-up frame (fed back the image just received) sharpens the new scene.
         if (realtime && tag !== undefined && tag === phraseRef.current.id && refineLeft.current > 0 && liveRef.current) {
           refineLeft.current--;
-          window.setTimeout(() => generate.current(), 30);
+          // Unless the next sentence took over meanwhile: it sends its own pictures.
+          window.setTimeout(() => tag === phraseRef.current.id && liveRef.current && generate.current(), 30);
         }
       },
       onStatus: setArtStatus,
