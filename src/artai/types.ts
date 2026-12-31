@@ -25,14 +25,16 @@ export interface ArtCallbacks {
 export interface ArtEngine {
   /** Can take a continuous stream of frames (fal realtime). */
   readonly realtime: boolean;
+  /** One-off pictures (not realtime) are painted from the prompt alone, without the painting. */
+  readonly paintsFromText?: boolean;
   /** Snapshot format for streamFrame (defaults to ART.snapshotSize at the canvas aspect). */
   readonly streamSnapshot?: SnapshotSpec;
   /** Continuous mode: latest prompt + painting snapshot. Ignored by non-realtime engines. */
   streamFrame(prompt: string, image: string, tag?: number): void;
-  /** One image for a newly locked phrase (or "Generate now"). */
-  phrase(prompt: string, image: string, tag?: number): void;
+  /** One image for a newly locked phrase (or "Generate now"). `aspect`: canvas width / height. */
+  phrase(prompt: string, image: string, tag?: number, aspect?: number): void;
   /** The final painting at the end of a recording; resolves when it is shown or failed. */
-  final(prompt: string, image: string, tag?: number): Promise<void>;
+  final(prompt: string, image: string, tag?: number, aspect?: number): Promise<void>;
   close(): void;
 }
 

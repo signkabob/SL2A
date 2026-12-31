@@ -36,10 +36,38 @@ export async function fetchSharedAvailability(): Promise<SharedAvailability | nu
   }
 }
 
+/** A bot-check token fetched before it is needed (each works once, for 5 minutes). */
+let early: { token: Promise<string>; at: number } | null = null;
+const EARLY_MAX_AGE_MS = 240_000;
+
+/** Runs the bot check ahead of time, so that pressing Start doesn't wait for it. */
+export function prepareTicket(): void {
+  if (!SHARED_PROXY_URL || !TURNSTILE_SITE_KEY || (early && Date.now() - early.at < EARLY_MAX_AGE_MS)) return;
+  const mine = { token: turnstileToken(), at: Date.now() };
+  mine.token.catch(() => {
+    if (early === mine) early = null; // checked again, and any error shown, at Start
+  });
+  early = mine;
+}
+
+async function botCheck(): Promise<string> {
+  if (!TURNSTILE_SITE_KEY) return '';
+  const e = early;
+  early = null;
+  if (e && Date.now() - e.at < EARLY_MAX_AGE_MS) {
+    try {
+      return await e.token;
+    } catch {
+      /* try again now */
+    }
+  }
+  return turnstileToken();
+}
+
 /** A ticket for one recording, or an error message to show. */
 export async function requestTicket(): Promise<{ ticket: string } | { error: string }> {
   try {
-    const turnstile = TURNSTILE_SITE_KEY ? await turnstileToken() : '';
+    const turnstile = await botCheck();
     const r = await fetch(`${SHARED_PROXY_URL}/session`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

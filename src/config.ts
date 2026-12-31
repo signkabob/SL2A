@@ -107,8 +107,16 @@ export const ART = {
     realtimeEndpoint: 'fal-ai/flux-2/klein/realtime',
     realtimeSnapshot: { size: 704, square: true, quality: 0.5 },
     realtimeSteps: 3,
-    /** Used over the queue API when realtime is unavailable (returns an image URL). */
-    restEndpoint: 'fal-ai/flux/dev/image-to-image',
+    /**
+     * Queue API, text to image: the final painting, and one picture per sentence when realtime
+     * is unavailable. It paints from the words alone. (Repainting the picture on screen kept
+     * its mistakes, or came out nearly blank when there was none.)
+     * https://fal.ai/models/fal-ai/flux-2
+     */
+    restEndpoint: 'fal-ai/flux-2',
+    restSteps: 28,
+    /** Size of those pictures, in the shape of the canvas (fal bills per megapixel). */
+    restPixels: 980_000,
     /**
      * Realtime frames are sent when the scene changes, not continuously: two per sentence.
      * The first goes out as the sentence settles. The second is Gemini's composed scene or,
@@ -125,9 +133,6 @@ export const ART = {
      * sentence's second picture) wait their turn. A sentence's first picture always goes out.
      */
     quickPictures: 8,
-    /** REST image-to-image: how much the AI may depart from the painting (0 = copy, 1 = ignore). */
-    strength: 0.85,
-    steps: 12,
   },
   gemini: {
     /** Tried in order; the first one the key can use is kept. */

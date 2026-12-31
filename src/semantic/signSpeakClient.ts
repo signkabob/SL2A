@@ -10,7 +10,7 @@
  *   2. RTCPeerConnection with a data channel "sign-speak-events", an AUDIO section first
  *      (a send-only transceiver; we never use the microphone), then the camera VIDEO track.
  *   3. POST /v1/realtime/calls   Authorization: Bearer <client secret>, Content-Type: application/sdp
- *        body = SDP offer (sent after ICE gathering, so no trickle PATCH is needed)
+ *        body = SDP offer, sent once a relay candidate is in it; later ones follow with PATCH
  *        -> 201, SDP answer, Location: call URL
  *   4. Events on the data channel: session.waiting -> session.admitted -> slr.transcript.delta
  *      (continuous mode: segments with status tentative | finalizing | final) -> slr.transcript.done.
@@ -263,7 +263,7 @@ export class SignSpeakClient {
     };
 
     await pc.setLocalDescription(await pc.createOffer());
-    await this.iceGatheringDone(pc, 3000);
+    await this.relayFound(pc, 1000);
     if (this.stopped) return;
     offerSent = true;
     const sdp = pc.localDescription!.sdp;
@@ -322,17 +322,22 @@ export class SignSpeakClient {
     }).catch(() => {});
   }
 
-  /** Wait for ICE gathering so every candidate is in the offer (no trickle needed). */
-  private iceGatheringDone(pc: RTCPeerConnection, timeoutMs: number): Promise<void> {
-    if (pc.iceGatheringState === 'complete') return Promise.resolve();
+  /**
+   * Waits until a relay candidate (one that works on almost any network) is in the offer.
+   * Gathering all of them can take many seconds; the rest are trickled.
+   */
+  private relayFound(pc: RTCPeerConnection, timeoutMs: number): Promise<void> {
     return new Promise((resolve) => {
-      const t = window.setTimeout(resolve, timeoutMs);
-      pc.addEventListener('icegatheringstatechange', () => {
-        if (pc.iceGatheringState === 'complete') {
-          window.clearTimeout(t);
-          resolve();
-        }
-      });
+      const done = () => {
+        window.clearTimeout(t);
+        pc.removeEventListener('icecandidate', check);
+        resolve();
+      };
+      const check = (e: RTCPeerConnectionIceEvent) => {
+        if (!e.candidate || / typ relay/.test(e.candidate.candidate)) done();
+      };
+      const t = window.setTimeout(done, timeoutMs);
+      pc.addEventListener('icecandidate', check);
     });
   }
 

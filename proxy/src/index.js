@@ -35,8 +35,9 @@ const BUDGET = { signspeak: 2, falToken: 3, falSubmit: 6, gemini: 16 };
 const SIGN_SPEAK_MODELS = ['iris.5.glance', 'iris.5.view', 'iris.5.gaze'];
 const SIGN_SPEAK_BETAS = ['slr-continuous', 'sign-activity-detection'];
 const FAL_REALTIME_APP = 'flux-2'; // fal-ai/flux-2/klein/realtime
-const FAL_SUBMIT_PATHS = ['/fal-ai/flux/dev/image-to-image'];
-const FAL_REQUEST_PREFIX = '/fal-ai/flux/requests/';
+// The final painting (the second one: pages opened before the switch to FLUX.2).
+const FAL_SUBMIT_PATHS = ['/fal-ai/flux-2', '/fal-ai/flux/dev/image-to-image'];
+const FAL_REQUEST_PREFIXES = ['/fal-ai/flux-2/requests/', '/fal-ai/flux/requests/'];
 const GEMINI_MODELS = ['gemini-3.1-flash-image', 'gemini-2.5-flash-image', 'gemini-3.5-flash-lite', 'gemini-2.5-flash-lite'];
 
 const upstream = (env) => ({
@@ -175,7 +176,7 @@ export default {
         }
         if (!up.falHosts.includes(target.origin)) return json({ error: 'target not allowed' }, 403);
         const submit = request.method === 'POST' && FAL_SUBMIT_PATHS.includes(target.pathname);
-        const poll = (request.method === 'GET' || request.method === 'PUT') && target.pathname.startsWith(FAL_REQUEST_PREFIX);
+        const poll = (request.method === 'GET' || request.method === 'PUT') && FAL_REQUEST_PREFIXES.some((x) => target.pathname.startsWith(x));
         if (!submit && !poll) return json({ error: 'endpoint not allowed' }, 403);
         const denied = submit ? await spend('falSubmit') : await limiter.check(request.headers.get('X-SL2A-Ticket') || '', Date.now()).then((r) => (r.ok ? null : json({ error: r.error }, 401)));
         if (denied) return denied;

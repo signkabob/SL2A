@@ -18,6 +18,8 @@ export interface PromptInput {
   session?: { mood: string; motion: string } | null;
   /** Layout from where signs were placed, in plain words (used when Gemini did not compose the scene). */
   layout?: string;
+  /** Painted from this text alone, with no picture to start from. */
+  fromText?: boolean;
   /** Context the signer gave before recording (topic, setting, names), like an interpreter's briefing. */
   context?: string;
 }
@@ -52,12 +54,15 @@ export function buildPrompt(p: PromptInput): string {
     // Nothing signed yet.
     return `${style.prompt} of an abstract gestural composition of flowing motion, ${tail}`;
   }
-  const subject = clean(scene) || `the scene this describes, shown literally: ${phrase}`;
+  const all = p.fromText && /[.!?]\s+\S/.test(phrase) ? 'one scene that shows all of this' : 'the scene this describes';
+  const subject = clean(scene) || `${all}, shown literally: ${phrase}`;
   const earlier = !scene && clean(p.earlier) ? ` Around it, still in the scene: ${clean(p.earlier)}.` : '';
   const context = !scene && clean(p.context) ? ` Setting and context: ${clean(p.context)}.` : '';
   return (
     `${style.prompt} clearly depicting ${subject}.${earlier}${context} ` +
-    'Concrete, recognizable subjects; the existing picture is only a loose guide for colour and layout. ' +
+    (p.fromText
+      ? 'Concrete, recognizable subjects that fill the picture. '
+      : 'Concrete, recognizable subjects; the existing picture is only a loose guide for colour and layout. ') +
     tail
   );
 }

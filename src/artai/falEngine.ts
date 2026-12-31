@@ -8,8 +8,9 @@
  *            The connection opens when a recording starts, with one small warm-up request,
  *            so the first signed words don't wait for it. One frame is on its way at a
  *            time; meanwhile only the newest waiting request is kept.
- *  fallback  if realtime fails, each locked phrase is sent once through the queue API
- *            ('fal-ai/flux/dev/image-to-image', which returns an image URL).
+ *  final     the end-of-recording painting is made from the words alone through the queue
+ *            API ('fal-ai/flux-2', text to image, returns an image URL). If realtime fails,
+ *            each locked phrase gets one picture the same way.
  *
  * The key is used directly from the browser, as the user chose (BYOK). fal advises a
  * server proxy for production; this app has no server, so keep a spending limit on the key.
@@ -62,6 +63,7 @@ function blankImage(): string {
 
 export class FalEngine implements ArtEngine {
   realtime = true;
+  readonly paintsFromText = true;
   readonly streamSnapshot: SnapshotSpec = ART.fal.realtimeSnapshot;
   private client: FalClient | null = null;
   private ready: Promise<FalClient>;
@@ -72,6 +74,8 @@ export class FalEngine implements ArtEngine {
   /** Newest request waiting for the frame on its way, or for the connection. */
   private pending: { prompt: string; image: string; tag?: number } | null = null;
   private lostTimer = 0;
+  /** Canvas width / height, for pictures made without realtime. */
+  private aspect = 1;
   private seed = Math.floor(Math.random() * 1e9);
 
   constructor(
@@ -151,14 +155,17 @@ export class FalEngine implements ArtEngine {
     };
   }
 
-  private restInput(prompt: string, image: string) {
+  /** Text to image, about one megapixel in the shape of the canvas (each side 512 to 2048 px, as fal asks). */
+  private restInput(prompt: string, aspect: number) {
+    const a = Math.min(3, Math.max(1 / 3, aspect));
+    const side = (px: number) => 16 * Math.round(px / 16);
     return {
       prompt,
-      image_url: image,
-      strength: ART.fal.strength,
-      num_inference_steps: ART.fal.steps,
+      image_size: { width: side(Math.sqrt(ART.fal.restPixels * a)), height: side(Math.sqrt(ART.fal.restPixels / a)) },
+      num_inference_steps: ART.fal.restSteps,
       seed: this.seed,
       enable_safety_checker: true,
+      output_format: 'jpeg' as const,
     };
   }
 
@@ -169,7 +176,8 @@ export class FalEngine implements ArtEngine {
     else this.transmit({ prompt, image, tag });
   }
 
-  phrase(prompt: string, image: string, tag?: number): void {
+  phrase(prompt: string, image: string, tag?: number, aspect = this.aspect): void {
+    this.aspect = aspect;
     if (this.realtime) {
       this.streamFrame(prompt, image, tag);
       return;
@@ -177,7 +185,7 @@ export class FalEngine implements ArtEngine {
     if (!this.client || !this.limiter.take(KEEP_FOR_FINAL)) return;
     this.cb.onStatus({ kind: 'working' });
     this.client
-      .subscribe(ART.fal.restEndpoint, { input: this.restInput(prompt, image) })
+      .subscribe(ART.fal.restEndpoint, { input: this.restInput(prompt, aspect) })
       .then((res) => {
         const url = (res.data as FalImageOutput).images?.[0]?.url;
         if (url && !this.closed) this.cb.onImage(url, false, tag);
@@ -187,7 +195,7 @@ export class FalEngine implements ArtEngine {
   }
 
   /** Final painting: one queue request (higher quality than a realtime frame). */
-  async final(prompt: string, image: string, tag?: number): Promise<void> {
+  async final(prompt: string, _image: string, tag?: number, aspect = 1): Promise<void> {
     this.disconnect(); // stop realtime frames first
     if (!this.limiter.take()) {
       this.cb.onStatus({ kind: 'limited', note: 'per-minute cap reached; no final painting' });
@@ -196,7 +204,7 @@ export class FalEngine implements ArtEngine {
     this.cb.onStatus({ kind: 'working' });
     try {
       const client = await this.ready;
-      const res = await client.subscribe(ART.fal.restEndpoint, { input: this.restInput(prompt, image) });
+      const res = await client.subscribe(ART.fal.restEndpoint, { input: this.restInput(prompt, aspect) });
       const url = (res.data as FalImageOutput).images?.[0]?.url;
       if (url) this.cb.onImage(url, false, tag);
       this.cb.onStatus({ kind: 'ready', note: 'final painting' });

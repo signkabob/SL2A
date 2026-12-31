@@ -61,7 +61,7 @@ export function composeInstruction(
             'similar-looking one, so where a word makes little sense in this context, read it as the likely intended ' +
             'word. Set the scene in this context.',
         ]
-      : []),
+      : ['Automatic recognition can mistake one sign for another: where a word clearly makes no sense, read it as the likely intended word.']),
     '',
     'What was signed (seconds from the start):',
     ...phrases.map((ph) => `- ${ph.span ? `${sec(ph.span.t0, recStart)} to ${sec(ph.span.t1, recStart)}` : `final at ${sec(ph.lockedAt, recStart)}`}: "${ph.text}"`),

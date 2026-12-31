@@ -23,7 +23,7 @@ import { lastSentence, PhraseBuffer } from './semantic/phraseBuffer';
 import { drawable, stillSaid } from './semantic/words';
 import { SessionSummary, type SessionDescription } from './tracking/sessionSummary';
 import { PlacementTracker, describeLabel } from './tracking/placement';
-import { SHARED_PROXY_URL, authId, fetchSharedAvailability, requestTicket, type Auth, type SharedAvailability } from './semantic/shared';
+import { SHARED_PROXY_URL, authId, fetchSharedAvailability, prepareTicket, requestTicket, type Auth, type SharedAvailability } from './semantic/shared';
 import { composeInstruction, plainLayout, type SignedPhrase } from './artai/sceneComposer';
 import { computeMood } from './render/palette';
 import { Caption } from './ui/Caption';
@@ -179,6 +179,11 @@ export default function App() {
   const canRecordRef = useRef(canRecord);
   canRecordRef.current = canRecord;
 
+  // Bot check for the next recording, ahead of time.
+  useEffect(() => {
+    if (phase.kind === 'running' && !live && !finalizing && needsTicket.current()) prepareTicket();
+  }, [phase.kind, live, finalizing, sharedAvail]);
+
   // Mirror UI state into refs read by the frame loop.
   const debugOn = useRef(debug);
   const mirrorOn = useRef(mirror);
@@ -217,6 +222,7 @@ export default function App() {
       phrase: ph.text,
       earlier: ph.earlier,
       scene: ph.scene,
+      fromText: !!engineRef.current?.paintsFromText && !engineRef.current.realtime,
       style: settingsRef.current.preset,
       mood: latest.current ? computeMood(latest.current.face, modulator.current.state) : { temperature: 0, contrast: 0, texture: 0 },
       session: summary.current.describe(),
@@ -252,7 +258,7 @@ export default function App() {
     lastPrompt.current = prompt;
     const spec = e.realtime ? e.streamSnapshot : undefined;
     const ai = pictureSoFar.current();
-    e.phrase(prompt, spec ? p.snapshot(spec.size, { ...spec, ai }) : p.snapshot(ART.snapshotSize, { ai }), phraseRef.current.id || undefined);
+    e.phrase(prompt, spec ? p.snapshot(spec.size, { ...spec, ai }) : p.snapshot(ART.snapshotSize, { ai }), phraseRef.current.id || undefined, p.width / p.height);
   });
 
   /** May an extra picture go out now, or would the per-minute cap run out before the recording ends? */
@@ -570,7 +576,7 @@ export default function App() {
   useEffect(() => {
     if (liveUntil === null) return;
     const tick = () => {
-      const left = Math.max(0, Math.ceil((liveUntil - Date.now()) / 1000));
+      const left = Math.min(SESSION.maxSeconds, Math.max(0, Math.ceil((liveUntil - Date.now()) / 1000)));
       setRemaining(left);
       if (left <= 0) {
         setLiveUntil(null);
@@ -632,8 +638,30 @@ export default function App() {
     lastLiveAt.current = -Infinity;
     clearCaption.current();
     startVideo.current();
-    setLiveUntil(Date.now() + SESSION.maxSeconds * 1000);
+    clockOn.current = false;
+    heard.current = false;
+    setLiveUntil(Infinity); // the clock starts once Sign-Speak is ready (beginClock)
   }, []);
+
+  /** The recording's clock is running: Sign-Speak is ready (or there is no sign recognition to wait for). */
+  const clockOn = useRef(false);
+  /** Sign-Speak was ready during this recording. */
+  const heard = useRef(false);
+  const [cue, setCue] = useState(false);
+  /** Connecting can take several seconds: they don't count towards the recording, and nor does what was seen meanwhile. */
+  const beginClock = useRef(() => {
+    if (!liveRef.current || clockOn.current) return;
+    clockOn.current = true;
+    recStart.current = performance.now();
+    summary.current.reset();
+    placements.current.reset();
+    setLiveUntil(Date.now() + SESSION.maxSeconds * 1000);
+  });
+  useEffect(() => {
+    if (!cue) return;
+    const t = window.setTimeout(() => setCue(false), 5000);
+    return () => window.clearTimeout(t);
+  }, [cue]);
 
   // ---- Final painting at the end of a recording -----------------------------
   // Waits for Sign-Speak's last words, then paints once from the whole transcript
@@ -657,6 +685,11 @@ export default function App() {
       if (cancelled || !e || !p) return;
       const said = phrases.current.settled();
       const phrase = said.map((s) => s.text).join(' ').trim();
+      if (!phrase && ssAuthRef.current) {
+        // Nothing to paint: keep the picture as it is instead of making an abstract one.
+        if (heard.current) showNotice.current('No signs were recognized this time. Wait for "Start signing now", and keep your hands and face in view.');
+        return;
+      }
       const { enhance: enh, gemAuth: ga, preset: style } = settingsRef.current;
       // Gemini composes one scene from the words, where they were placed, and the mood.
       const scene =
@@ -665,11 +698,11 @@ export default function App() {
           : undefined;
       if (cancelled) return;
       const layout = scene ? undefined : plainLayout(said, placed) || undefined;
-      const prompt = buildPrompt({ phrase, scene, style, mood: { temperature: 0, contrast: 0, texture: 0 }, session: desc, layout, context: settingsRef.current.context });
+      const prompt = buildPrompt({ phrase, scene, fromText: !!e.paintsFromText, style, mood: { temperature: 0, contrast: 0, texture: 0 }, session: desc, layout, context: settingsRef.current.context });
       setFinalPrompt(prompt);
       const last = pictureSoFar.current();
       const ai = last && { ...last, alpha: 1 };
-      await Promise.race([e.final(prompt, p.snapshot(ART.snapshotSize, { ai }), FINAL_TAG), new Promise((r) => setTimeout(r, 60_000))]);
+      await Promise.race([e.final(prompt, p.snapshot(ART.snapshotSize, { ai }), FINAL_TAG, p.width / p.height), new Promise((r) => setTimeout(r, 60_000))]);
     };
     run()
       .catch((err) => console.warn('[final painting]', err))
@@ -687,6 +720,8 @@ export default function App() {
   // ---- Optional cloud semantic layer ---------------------------------------
   useEffect(() => {
     if (!live || !ssAuth || !stream.current) {
+      beginClock.current(); // (does nothing unless recording)
+      setCue(false);
       modulator.current.setActive(false);
       setSemStatus({ kind: 'off' });
       return;
@@ -704,6 +739,11 @@ export default function App() {
       },
       onStatus: (s) => {
         setSemStatus(s);
+        if (s.kind === 'streaming' && !clockOn.current) {
+          heard.current = true;
+          beginClock.current();
+          setCue(true);
+        } else if (s.kind === 'error') beginClock.current();
         modulator.current.setActive(s.kind === 'streaming');
       },
       onLog: (line) => {
@@ -781,7 +821,15 @@ export default function App() {
   }, []);
 
   const [injectDraft, setInjectDraft] = useState('');
-  const status = statusText(semStatus, artStatus);
+  // The first seconds in Sign-Speak's waiting room are normal, even when nobody else is waiting.
+  const [longWait, setLongWait] = useState(false);
+  useEffect(() => {
+    setLongWait(false);
+    if (semStatus.kind !== 'waiting') return;
+    const t = window.setTimeout(() => setLongWait(true), 8000);
+    return () => window.clearTimeout(t);
+  }, [semStatus.kind]);
+  const status = statusText(semStatus, artStatus, longWait) ?? (cue && live ? { text: 'Start signing now' } : null);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -963,11 +1011,14 @@ export default function App() {
 }
 
 /** What to tell the signer, only while something needs their attention. */
-function statusText(sem: SemanticStatus, art: ArtStatus): { text: string; error?: boolean } | null {
+function statusText(sem: SemanticStatus, art: ArtStatus, longWait: boolean): { text: string; error?: boolean } | null {
   if (sem.kind === 'error') return { text: `Sign recognition stopped: ${sem.message}`, error: true };
   if (art.kind === 'error') return { text: `The art AI has a problem: ${art.message}`, error: true };
   if (art.kind === 'limited' && art.note.startsWith('realtime unavailable')) return { text: "Quick drawing isn't available right now: one picture per sentence" };
   if (sem.kind === 'connecting') return { text: 'Getting ready to read your signs…' };
-  if (sem.kind === 'waiting') return { text: `Waiting for a free spot${sem.position ? ` (number ${sem.position} in line)` : ''}…` };
+  if (sem.kind === 'waiting') {
+    if ((sem.position ?? 0) > 1) return { text: `Waiting for a free spot (number ${sem.position} in line)…` };
+    return { text: longWait ? 'Still waiting for a free spot…' : 'Almost ready…' };
+  }
   return null;
 }
