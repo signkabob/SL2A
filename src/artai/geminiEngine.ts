@@ -103,7 +103,7 @@ export class GeminiEngine implements ArtEngine {
                 {
                   text:
                     'Create a finished painting. The attached image is only loose inspiration for colours and layout; ' +
-                    `the subject must be clearly visible and recognizable. Paint: ${prompt}`,
+                    `the subject must be clearly visible and recognizable. Paint pictures only, with no writing, letters, numbers or captions anywhere. Paint: ${prompt}`,
                 },
                 { inlineData: { mimeType, data } },
               ],

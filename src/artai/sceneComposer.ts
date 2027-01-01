@@ -81,12 +81,16 @@ export function composeInstruction(
       'Keep to what was signed: include every person, animal, thing and action, with its number and colour, and ' +
       'invent no others. If the signer corrected something, show the correction only. ' +
       'Do not name an art style or medium: that is chosen separately. ' +
-      'At most 110 words, one paragraph, imagery only: no quotes, no lettering, no explanations.',
+      'The image model draws any word it takes for writing, so never put anything in quotation marks, never give ' +
+      'people\'s names (describe the person instead), and never mention text, letters or writing, not even to say ' +
+      'there is none. Describe things that usually carry writing (signs, books, screens, shops, clothes) as plain ' +
+      'and unmarked. Show sign language as people talking with their hands. ' +
+      'At most 110 words, one paragraph, without explanations.',
   );
   return lines.join('\n');
 }
 
-/** Plain-words layout for a prompt without Gemini: '"two towers": left foreground; right background, high up'. */
+/** Plain-words layout for a prompt without Gemini (never quoted): 'two towers at the left foreground and right background, high up'. */
 export function plainLayout(phrases: SignedPhrase[], placed: PlacedSign[]): string {
   if (!placed.length) return '';
   const owner = assignPlacements(phrases, placed);
@@ -98,6 +102,6 @@ export function plainLayout(phrases: SignedPhrase[], placed: PlacedSign[]): stri
     groups.set(owner[i], g);
   });
   return [...groups.entries()]
-    .map(([i, where]) => (i >= 0 ? `"${phrases[i].text}": ${where.join('; ')}` : `things placed at ${where.join('; ')}`))
-    .join(' — ');
+    .map(([i, where]) => (i >= 0 ? `${phrases[i].text.trim().replace(/[.!?]+$/, '')} at the ${where.join(' and ')}` : `things placed at the ${where.join(' and ')}`))
+    .join('; ');
 }

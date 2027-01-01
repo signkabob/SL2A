@@ -63,7 +63,7 @@ const PRESETS: StylePreset[] = [
   {
     id: 'ink',
     name: 'Ink',
-    prompt: 'a sumi-e ink wash painting, dynamic sweeping brushwork, splattered ink, rice paper',
+    prompt: 'an expressive black ink wash painting, dynamic sweeping brushwork, splattered ink, soft grey tones, textured paper',
     finish: PAINTERLY,
     paper: '#f3efe6',
     paperLightness: 94,
@@ -108,7 +108,7 @@ const PRESETS: StylePreset[] = [
   {
     id: 'anime',
     name: 'Anime',
-    prompt: 'an anime film illustration, clean line art, cel shading, luminous sky, vivid colour',
+    prompt: 'an anime-style illustration, clean line art, cel shading, luminous sky, vivid colour',
     finish: 'detailed hand-drawn animation background',
     paper: '#d9ecfb',
     paperLightness: 92,
@@ -117,8 +117,8 @@ const PRESETS: StylePreset[] = [
   {
     id: 'comic',
     name: 'Comic Book',
-    prompt: 'a comic book illustration, bold ink outlines, halftone dots, flat vivid colours, dramatic angle',
-    finish: 'single full-page panel, no speech bubbles',
+    prompt: 'a bold ink illustration, thick black outlines, halftone dots, flat vivid colours, dramatic angle',
+    finish: 'one full-bleed picture, strong shapes',
     paper: '#fff6dc',
     paperLightness: 95,
     grain: 0.2,
@@ -127,7 +127,7 @@ const PRESETS: StylePreset[] = [
     id: 'pixel',
     name: 'Pixel Art',
     prompt: 'a 16-bit pixel art scene, crisp square pixels, limited colour palette',
-    finish: 'retro video game look',
+    finish: 'retro pixel-art look',
     paper: '#1d2140',
     paperLightness: 18,
     grain: 0,
